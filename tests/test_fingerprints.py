@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from casmi.fingerprints import N_BITS, morgan_bits, tanimoto_to_probs
+from casmi.fingerprints import N_BITS, morgan_bits, morgan_packed, tanimoto_to_probs
 
 CAFFEINE = "CN1C=NC2=C1C(=O)N(C(=O)N2C)C"
 
@@ -23,3 +23,10 @@ def test_tanimoto_to_probs():
     s = tanimoto_to_probs(p, fp)
     assert s[0] > s[1] and s[2] == 0.0
     assert s[0] == pytest.approx(1.7 / (2 + 1.8 - 1.7))
+
+
+def test_morgan_packed_matches_packed_bits():
+    smiles = [CAFFEINE, "CCO", "bad"] * 3
+    expected = np.packbits(morgan_bits(smiles), axis=1)
+    assert np.array_equal(morgan_packed(smiles), expected)
+    assert np.array_equal(morgan_packed(smiles, n_jobs=2, chunk=4), expected)

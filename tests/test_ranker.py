@@ -27,6 +27,14 @@ def test_add_features_relative_columns():
     assert a["n_lib"].tolist() == [2.0] * 3 and a["max_cos"].iloc[0] == 0.9
     assert t["tani"].isna().all()
     assert "has_lib" not in _table()  # input untouched
+    assert t["abs_mass_err"].isna().all() and t["np_lotus"].isna().all()
+
+
+def test_np_flags_and_mass_error():
+    t = add_features(_table().assign(np=[3, -1, 4, 0], mass_err_ppm=[-2.0, 1.0, np.nan, 0.5]))
+    assert t["np_coconut"].tolist()[:1] == [1.0] and np.isnan(t["np_coconut"].iloc[1])
+    assert t["np_npatlas"].tolist()[2] == 1.0 and t["np_lotus"].tolist()[3] == 0.0
+    assert t["abs_mass_err"].tolist()[0] == 2.0
 
 
 def test_subsample_keeps_answers_and_library_rows():

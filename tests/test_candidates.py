@@ -13,6 +13,7 @@ def test_pubchem_table_caps_by_documentation(db_dir):  # noqa: F811
     assert t["ik14"].tolist() == ["E" * 14, "C" * 14]  # cap keeps the highest lsid: E (4), C (3); B (2) drops
     assert t["pc_smiles"].tolist() == ["CN", "CCO"]
     assert t["pop"].tolist() == [8.0, 3.0]
+    assert np.allclose(t["mass_err_ppm"], [2.5, 5.0]) and t["np"].tolist() == [-1, 2]
 
 
 def test_merge_tables_joins_on_raw_key():

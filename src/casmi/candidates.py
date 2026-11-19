@@ -18,7 +18,7 @@ CAP = 5000
 def pubchem_table(db: CandidateDB, masses: pd.Series, ppm: float = PPM, cap: int = CAP,
                   with_smiles: bool = False) -> pd.DataFrame:
     """The `cap` best-documented structures of each molecule's window (masses: id -> mass)."""
-    cols = ["molecule_id", "ik14", "lsid", "lpmid", "pop", "part", "row"] + (["pc_smiles"] if with_smiles else [])
+    cols = ["molecule_id", "ik14", "lsid", "lpmid", "pop", "mass_err_ppm", "np", "part", "row"] + (["pc_smiles"] if with_smiles else [])
     frames = []
     for mol, mass in masses.items():
         w = db.window(mass, ppm, with_smiles=False)
@@ -26,7 +26,7 @@ def pubchem_table(db: CandidateDB, masses: pd.Series, ppm: float = PPM, cap: int
         if with_smiles and len(w):
             by_part = {p.name: p for p in db.parts}
             w = w.assign(pc_smiles=[by_part[p].smiles_of([r])[0] for p, r in zip(w["part"], w["row"])])
-        frames.append(w.assign(molecule_id=mol))
+        frames.append(w.assign(molecule_id=mol, mass_err_ppm=(w["mass"] - mass) / mass * 1e6))
     out = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=cols[:-1] if with_smiles else cols)
     out["pop"] = out["lsid"].astype(np.float32) + out["lpmid"].astype(np.float32)
     return out.reindex(columns=cols)

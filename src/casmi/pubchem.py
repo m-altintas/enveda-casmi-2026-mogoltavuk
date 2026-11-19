@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 PARTS = ("pc", "delta_pc", "growth_pc")
-_COLUMNS = ["ik14", "lsid", "lpmid", "part", "row"]
+_COLUMNS = ["ik14", "lsid", "lpmid", "mass", "np", "part", "row"]
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,7 @@ class _Part:
     ik14: np.ndarray
     lsid: np.ndarray
     lpmid: np.ndarray
+    np_bits: np.ndarray | None  # 1 COCONUT, 2 LOTUS, 4 NPAtlas; None when not shipped
     smiles: np.ndarray | None
     off: np.ndarray | None
 
@@ -42,8 +43,8 @@ class _Part:
 def _load_part(root: Path, name: str, smiles: bool) -> _Part:
     sub = root / "casmi26-pubchem-tier" if name == "pc" else root
 
-    def opt(path: Path) -> np.ndarray | None:
-        return np.load(path, mmap_mode="r") if smiles and path.exists() else None
+    def opt(path: Path, wanted: bool = True) -> np.ndarray | None:
+        return np.load(path, mmap_mode="r") if wanted and path.exists() else None
 
     return _Part(
         name=name,
@@ -51,8 +52,9 @@ def _load_part(root: Path, name: str, smiles: bool) -> _Part:
         ik14=np.load(root / f"{name}_ik14.npy", mmap_mode="r"),
         lsid=np.load(root / f"{name}_lsid.npy", mmap_mode="r"),
         lpmid=np.load(root / f"{name}_lpmid.npy", mmap_mode="r"),
-        smiles=opt(sub / f"{name}_smiles.npy"),
-        off=opt(sub / f"{name}_off.npy"),
+        np_bits=opt(root / f"{name}_np.npy"),
+        smiles=opt(sub / f"{name}_smiles.npy", smiles),
+        off=opt(sub / f"{name}_off.npy", smiles),
     )
 
 
@@ -83,6 +85,8 @@ class CandidateDB:
                     "ik14": np.asarray(part.ik14[rows]).astype(str),
                     "lsid": np.asarray(part.lsid[rows], dtype=np.float32),
                     "lpmid": np.asarray(part.lpmid[rows], dtype=np.float32),
+                    "mass": np.asarray(part.mass[rows], dtype=np.float64),
+                    "np": np.asarray(part.np_bits[rows], dtype=np.int16) if part.np_bits is not None else -1,
                     "part": part.name,
                     "row": rows,
                 }

@@ -28,6 +28,7 @@ def db_dir(tmp_path):
         lpmid=[0.0, 1.0, 0.0, 0.0, 0.0],
         smiles=["C", "CC", "CCC", "CCO", "CCCC"],
     )
+    np.save(tmp_path / "pc_np.npy", np.array([0, 1, 4, 2, 0], dtype=np.uint8))
     _write_part(tmp_path, "delta_pc", [200.0005], [b"E" * 14], [4.0], [4.0], smiles=["CN"])
     _write_part(tmp_path, "growth_pc", [500.0], [b"F" * 14], [0.0], [0.0], smiles=["CF"])
     return tmp_path
@@ -44,7 +45,9 @@ def test_window_spans_all_parts_and_dedups_by_key(db_dir):
     c = w.set_index("ik14").loc["CCCCCCCCCCCCCC"]
     assert c["lsid"] == pytest.approx(3.0)  # best-documented row of the key wins
     assert c["smiles"] == "CCO"
-    assert db.window(200.0, ppm=10, with_smiles=False).columns.tolist() == ["ik14", "lsid", "lpmid", "part", "row"]
+    assert db.window(200.0, ppm=10, with_smiles=False).columns.tolist() == [
+        "ik14", "lsid", "lpmid", "mass", "np", "part", "row"]
+    assert c["np"] == 2 and w.set_index("ik14").loc["EEEEEEEEEEEEEE", "np"] == -1  # delta ships no np file
 
 
 def test_window_empty_and_nan(db_dir):

@@ -34,6 +34,20 @@ def morgan_bits(smiles: list[str], n_jobs: int = 1, chunk: int = 20000) -> np.nd
         return np.concatenate(list(ex.map(_chunk_bits, parts)))
 
 
+def _chunk_packed(smiles: list[str]) -> np.ndarray:
+    return np.packbits(_chunk_bits(smiles), axis=1)
+
+
+def morgan_packed(smiles: list[str], n_jobs: int = 1, chunk: int = 20000) -> np.ndarray:
+    """Like morgan_bits but packed (np.packbits) inside each worker: 8x less peak memory."""
+    smiles = list(smiles)
+    if n_jobs <= 1 or len(smiles) <= chunk:
+        return _chunk_packed(smiles)
+    parts = [smiles[i : i + chunk] for i in range(0, len(smiles), chunk)]
+    with ProcessPoolExecutor(n_jobs) as ex:
+        return np.concatenate(list(ex.map(_chunk_packed, parts)))
+
+
 def tanimoto_to_probs(probs: np.ndarray, fps: np.ndarray) -> np.ndarray:
     """Continuous Tanimoto between a predicted bit-probability vector and candidate bit rows."""
     fps = fps.astype(np.float32)

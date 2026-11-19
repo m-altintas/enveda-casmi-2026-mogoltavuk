@@ -15,6 +15,7 @@ FEATURES = (
     "cos", "has_lib", "lsid", "lpmid", "pop", "tani",
     "cos_gap", "pop_gap", "tani_gap", "cos_rank", "pop_rank", "tani_rank",
     "n_cands", "n_lib", "max_cos",
+    "abs_mass_err", "np_coconut", "np_lotus", "np_npatlas",
 )
 
 
@@ -32,6 +33,10 @@ def add_features(t: pd.DataFrame) -> pd.DataFrame:
     t["n_cands"] = g["pop"].transform("size").astype(np.float32)
     t["n_lib"] = g["has_lib"].transform("sum")
     t["max_cos"] = t["cos"].fillna(-1.0).groupby(t["molecule_id"]).transform("max")
+    t["abs_mass_err"] = t["mass_err_ppm"].abs() if "mass_err_ppm" in t else np.nan
+    bits = t["np"].where(t["np"] >= 0) if "np" in t else pd.Series(np.nan, index=t.index)
+    for flag, name in ((1, "np_coconut"), (2, "np_lotus"), (4, "np_npatlas")):
+        t[name] = np.where(bits.isna(), np.nan, (bits.fillna(0).astype(int) & flag) > 0)
     return t
 
 
