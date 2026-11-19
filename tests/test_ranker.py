@@ -1,0 +1,43 @@
+import numpy as np
+import pandas as pd
+
+from casmi.ranker import FEATURES, add_features, subsample
+
+
+def _table():
+    return pd.DataFrame(
+        {
+            "molecule_id": ["a", "a", "a", "b"],
+            "cos": [0.9, np.nan, 0.3, np.nan],
+            "lsid": [1.0, 5.0, 0.0, 2.0],
+            "lpmid": [0.0, 1.0, 0.0, 0.0],
+            "pop": [1.0, 6.0, 0.0, 2.0],
+            "hit": [False, True, False, True],
+        }
+    )
+
+
+def test_add_features_relative_columns():
+    t = add_features(_table())
+    assert set(FEATURES) <= set(t.columns)
+    a = t[t.molecule_id == "a"]
+    assert a["pop_gap"].tolist() == [-5.0, 0.0, -6.0]
+    assert a["pop_rank"].tolist() == [2.0, 1.0, 3.0]
+    assert np.allclose(a["cos_gap"], [0.0, -1.9, -0.6])
+    assert a["n_lib"].tolist() == [2.0] * 3 and a["max_cos"].iloc[0] == 0.9
+    assert t["tani"].isna().all()
+    assert "has_lib" not in _table()  # input untouched
+
+
+def test_subsample_keeps_answers_and_library_rows():
+    t = add_features(_table())
+    s = subsample(t, top=1)
+    assert s["hit"].sum() == 2 and (s["has_lib"] > 0).sum() == 2
+
+
+def test_subsample_adds_random_tail_rows():
+    t = add_features(pd.DataFrame({"molecule_id": ["a"] * 50, "cos": np.nan, "lsid": np.arange(50.0),
+                                   "lpmid": 0.0, "pop": np.arange(50.0), "hit": [True] + [False] * 49}))
+    s = subsample(t, top=5, n_random=10)
+    assert 10 <= len(s) <= 16 and s["hit"].any()  # random rows may overlap the top-5 and the answer
+    assert (s["pop_rank"] > 5).sum() >= 5
