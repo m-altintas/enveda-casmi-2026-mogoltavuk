@@ -31,9 +31,12 @@ def main() -> None:
     shutil.copytree(ROOT / "src" / "casmi", out / "src" / "casmi", ignore=shutil.ignore_patterns("__pycache__"))
     keys = pd.read_parquet(CANONICAL_KEYS)
     mass = pd.read_parquet(STRUCTURE_MASS)
-    raw = pd.read_parquet(RAW_DIR / "train.parquet", columns=["normalized_smiles", "inchikey14"]).drop_duplicates()
-    raw = raw.drop_duplicates("normalized_smiles")
-    s = keys.merge(mass, on="normalized_smiles", how="outer").merge(raw, on="normalized_smiles", how="left")
+    s = keys.merge(mass, on="normalized_smiles", how="outer")
+    # Raw InChIKey14 per metric key: the most common one over all train rows, exactly as CV
+    # (scripts/build_candidate_tables.py) joins library candidates to PubChem rows.
+    raw = pd.read_parquet(RAW_DIR / "train.parquet", columns=["normalized_smiles", "inchikey14"])
+    raw = raw.merge(keys, on="normalized_smiles").groupby("ik14c")["inchikey14"].agg(lambda x: x.value_counts().index[0])
+    s["inchikey14"] = s["ik14c"].map(raw)
     s.to_parquet(out / "structures.parquet", index=False)
     shutil.copy(ROOT / "models" / f"{args.ranker}.txt", out / "ranker.txt")
     if args.fp_model != "none":

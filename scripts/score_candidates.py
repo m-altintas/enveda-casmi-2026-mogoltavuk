@@ -45,7 +45,10 @@ def main() -> None:
         packed = np.load(RESULTS / f"candfp_{name}.npy")
         t = pd.concat([pd.read_parquet(RESULTS / f"table_{name}_{s}.parquet") for s in ("S1", "S2")])
         t = t.assign(sid=structure_ids(t)).drop_duplicates(["molecule_id", "ik14"])
-        t["fp_row"] = np.searchsorted(keys, t["sid"].to_numpy().astype(str))
+        sid = t["sid"].to_numpy().astype(str)
+        t["fp_row"] = np.minimum(np.searchsorted(keys, sid), len(keys) - 1)
+        if not (keys[t["fp_row"].to_numpy()] == sid).all():
+            raise ValueError(f"{name}: candidate fingerprints are stale; rerun build_candidate_fps.py")
         out = []
         for mol, g in t.groupby("molecule_id", sort=True):
             bits = np.unpackbits(packed[g["fp_row"].to_numpy()], axis=1)[:, :N_BITS]

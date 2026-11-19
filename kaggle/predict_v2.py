@@ -8,6 +8,7 @@ the metric's wheel dataset (metric/rdkit-2026-3-3-wheel) when the image lacks it
 CASMI_PUBCHEM_DIR and CASMI_OUT.
 """
 
+import importlib
 import logging
 import os
 import subprocess
@@ -21,10 +22,10 @@ import pandas as pd
 def _find_dir(env: str, marker: str) -> Path:
     if os.environ.get(env):
         return Path(os.environ[env])
-    hits = sorted(Path("/kaggle/input").rglob(marker))
-    if not hits:
-        raise FileNotFoundError(f"No {marker} under /kaggle/input")
-    return hits[0].parent
+    hits = sorted({h.parent for h in Path("/kaggle/input").rglob(marker)})
+    if len(hits) != 1:
+        raise FileNotFoundError(f"Expected one directory with {marker} under /kaggle/input, found {hits}")
+    return hits[0]
 
 
 COMP = _find_dir("CASMI_COMP_DIR", "test.parquet")
@@ -51,10 +52,13 @@ def ensure_rdkit() -> None:
     try:
         import rdkit  # noqa: F401
     except ImportError:
-        wheels = sorted(Path("/kaggle/input").rglob("rdkit-*.whl"))
+        tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
+        wheels = sorted(w for w in Path("/kaggle/input").rglob("rdkit-*.whl") if tag in w.name)
         if not wheels:
             raise
         subprocess.check_call([sys.executable, "-m", "pip", "install", "--no-index", "--no-deps", str(wheels[-1])])
+        importlib.invalidate_caches()
+        import rdkit  # noqa: F401  (fail here, not deep inside a worker)
 
 
 def fingerprint_scores(t: pd.DataFrame, test: pd.DataFrame, q_mz: np.ndarray, q_int: np.ndarray) -> np.ndarray:
@@ -124,6 +128,8 @@ def main() -> None:
         t["tani"] = fingerprint_scores(t, test, q_mz, q_int)
     t = add_features(t)
     booster = lgb.Booster(model_file=str(CODE / "ranker.txt"))
+    if "tani" in booster.feature_name() and t["tani"].isna().all():
+        raise RuntimeError("ranker.txt expects fingerprint scores but fpmodel.pt is missing")
     t["score"] = booster.predict(t[booster.feature_name()])
     t = t.sort_values(["molecule_id", "score"], ascending=[True, False], kind="stable")
     ids = sorted(test["molecule_id"].unique())
