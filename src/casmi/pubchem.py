@@ -52,7 +52,9 @@ def _load_part(root: Path, name: str, smiles: bool) -> _Part:
         ik14=np.load(root / f"{name}_ik14.npy", mmap_mode="r"),
         lsid=np.load(root / f"{name}_lsid.npy", mmap_mode="r"),
         lpmid=np.load(root / f"{name}_lpmid.npy", mmap_mode="r"),
-        np_bits=opt(root / f"{name}_np.npy"),
+        # Tier only: the supplements' np files exist on Kaggle but were not used in CV, so
+        # reading them there would shift the features away from what the ranker was trained on.
+        np_bits=opt(root / f"{name}_np.npy", name == "pc"),
         smiles=opt(sub / f"{name}_smiles.npy", smiles),
         off=opt(sub / f"{name}_off.npy", smiles),
     )

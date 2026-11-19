@@ -29,6 +29,7 @@ def db_dir(tmp_path):
         smiles=["C", "CC", "CCC", "CCO", "CCCC"],
     )
     np.save(tmp_path / "pc_np.npy", np.array([0, 1, 4, 2, 0], dtype=np.uint8))
+    np.save(tmp_path / "delta_pc_np.npy", np.array([7], dtype=np.uint8))  # ignored on purpose
     _write_part(tmp_path, "delta_pc", [200.0005], [b"E" * 14], [4.0], [4.0], smiles=["CN"])
     _write_part(tmp_path, "growth_pc", [500.0], [b"F" * 14], [0.0], [0.0], smiles=["CF"])
     return tmp_path
