@@ -16,6 +16,7 @@ import time
 import numpy as np
 import pandas as pd
 
+from casmi.candidates import merge_tables, pubchem_table
 from casmi.chem import in_any_window, neutral_mass
 from casmi.data import PEAKS_INT, PEAKS_MZ, ROOT, STRUCTURE_MASS, load_train_meta
 from casmi.library_search import LibrarySearch
@@ -54,17 +55,6 @@ def library_table(meta, mz, it, split: Split, scenario: str, queries: pd.DataFra
     return search.score_table(queries, mz[split.query_rows], it[split.query_rows])
 
 
-def pubchem_table(db: CandidateDB, masses: pd.Series, ppm: float, cap: int) -> pd.DataFrame:
-    frames = []
-    for mol, mass in masses.items():
-        w = db.window(mass, ppm, with_smiles=False)
-        w = w.sort_values(["lsid", "lpmid"], ascending=False, kind="stable").head(cap)
-        frames.append(w.assign(molecule_id=mol))
-    out = pd.concat(frames, ignore_index=True)
-    out["pop"] = out["lsid"] + out["lpmid"]
-    return out[["molecule_id", "ik14", "lsid", "lpmid", "pop", "part", "row"]]
-
-
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--ppm", type=float, default=10.0)
@@ -97,14 +87,10 @@ def main() -> None:
         for scenario in ("S1", "S2"):
             start = time.time()
             lib = library_table(meta, mz, it, split, scenario, queries, args.ppm)
-            lib["ik14"] = lib[KEY].map(raw_key)
-            lib = lib.groupby(["molecule_id", "ik14"], as_index=False).agg(cos=("cos", "max"), lib_key=(KEY, "first"))
-            t = pc.merge(lib, on=["molecule_id", "ik14"], how="outer")
-            t["pop"] = t["pop"].fillna(0.0)
+            t = merge_tables(pc, lib, raw_key)
             t["hit"] = [
                 (k in answers[m]) or (lk == m) for m, k, lk in zip(t["molecule_id"], t["ik14"], t["lib_key"])
             ]
-            t = t.sort_values("molecule_id", kind="stable").reset_index(drop=True)
             t.to_parquet(RESULTS / f"table_{name}_{scenario}.parquet")
             log.info("%s/%s rows %d, lib-only rows %d, molecules with a hit %d/%d (%.0fs)", name, scenario, len(t),
                      int(t["part"].isna().sum()), int(t.groupby("molecule_id")["hit"].any().sum()), len(masses),
