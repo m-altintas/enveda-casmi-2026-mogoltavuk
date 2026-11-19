@@ -12,3 +12,6 @@ dependencies:
       - matplotlib
       - jupyterlab
       - kaggle
+      - torch
+      - lightgbm
+      - pytest-cov
