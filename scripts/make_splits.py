@@ -1,9 +1,13 @@
 """Build the validation splits and save them to data/splits/."""
 
 import argparse
+import dataclasses
 import logging
 
-from casmi.data import ROOT, load_train_meta
+import numpy as np
+
+from casmi.data import PEAKS_INT, PEAKS_MZ, ROOT, load_train_meta
+from casmi.dedup import find_spectral_copies
 from casmi.splits import KEY, make_holdout_split, make_np_split
 
 log = logging.getLogger(__name__)
@@ -20,7 +24,12 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     meta = load_train_meta()
     log.info("dataset keys differing from metric keys: %d", (meta["inchikey14"] != meta[KEY]).sum())
+    mz = np.load(PEAKS_MZ, mmap_mode="r")
+    it = np.load(PEAKS_INT, mmap_mode="r")
     for split in (make_np_split(meta), make_holdout_split(meta, args.holdout_size, args.seed)):
+        copies = find_spectral_copies(meta, split, mz, it)
+        split = dataclasses.replace(split, s1_copies=copies)
+        log.info("%s: %d spectral copies of queries withheld from S1", split.name, len(copies))
         split.save(OUT / f"{split.name}.npz")
         queries = meta.iloc[split.query_rows]
         log.info("%s: %d molecules, %d spectra", split.name, len(split.truth), len(queries))

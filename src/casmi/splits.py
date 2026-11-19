@@ -6,7 +6,9 @@ depends on the scenario:
 - S1, in a public library: the query structure keeps independent spectra in the reference.
   Removed: the query spectra, every other spectrum of that structure from the query's own
   library (same lab, likely the same session), and cross-library copies of a query spectrum
-  (same structure and adduct, same peak count, precursor within 0.001).
+  (same structure and adduct, same peak count, precursor within 0.001; plus `s1_copies`, the
+  spectral near-duplicates found by casmi.dedup, since re-hosted spectra rarely keep identical
+  metadata).
 - S2, known structure without spectra: every spectrum of a query structure is removed, but the
   structure may still be retrieved from PubChem/COCONUT-style candidate databases.
 - S3, novel: as S2, and `excluded_structures` must also be filtered out of every candidate
@@ -22,7 +24,7 @@ tautomer filed under another dataset key would otherwise leak into the S2/S3 ref
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -59,9 +61,12 @@ class Split:
     query_rows: np.ndarray  # positional row ids into train.parquet, sorted
     truth: dict[str, str]  # metric key -> answer SMILES
     n_rows: int  # length of the train.parquet the row ids refer to
+    # Spectral copies of the queries found by casmi.dedup (needs peaks, so computed outside).
+    s1_copies: np.ndarray = field(default_factory=lambda: np.array([], dtype=np.int64))
 
     def __post_init__(self) -> None:
         self.query_rows.flags.writeable = False
+        self.s1_copies.flags.writeable = False
 
     @property
     def query_keys(self) -> frozenset[str]:
@@ -72,6 +77,7 @@ class Split:
             isinstance(other, Split)
             and (self.name, self.n_rows, self.truth) == (other.name, other.n_rows, other.truth)
             and np.array_equal(self.query_rows, other.query_rows)
+            and np.array_equal(self.s1_copies, other.s1_copies)
         )
 
     __hash__ = None  # type: ignore[assignment]
@@ -100,6 +106,7 @@ class Split:
         copies = pairs.loc[(pairs["precursor_mz"] - pairs["precursor_mz_q"]).abs() <= DUPLICATE_MZ_TOL, "row"]
         drop = np.array(own_lib, dtype=bool)
         drop[copies.to_numpy()] = True
+        drop[self.s1_copies] = True
         return drop
 
     def excluded_structures(self, scenario: str) -> frozenset[str]:
@@ -114,6 +121,7 @@ class Split:
             name=np.array(self.name),
             n_rows=np.array(self.n_rows),
             query_rows=self.query_rows,
+            s1_copies=self.s1_copies,
             keys=np.array(list(self.truth), dtype=str),
             smiles=np.array(list(self.truth.values()), dtype=str),
         )
@@ -123,7 +131,8 @@ class Split:
         """Read a split written by `save`."""
         with np.load(path, allow_pickle=False) as z:
             truth = dict(zip(z["keys"].tolist(), z["smiles"].tolist()))
-            return cls(str(z["name"]), z["query_rows"].copy(), truth, int(z["n_rows"]))
+            copies = z["s1_copies"].copy() if "s1_copies" in z.files else np.array([], dtype=np.int64)
+            return cls(str(z["name"]), z["query_rows"].copy(), truth, int(z["n_rows"]), copies)
 
 
 def _check_scenario(scenario: str) -> None:
