@@ -1,0 +1,13 @@
+name: casmi-2026
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - rdkit==2026.3.3
+      - pandas
+      - pyarrow
+      - matplotlib
+      - jupyterlab
+      - kaggle
