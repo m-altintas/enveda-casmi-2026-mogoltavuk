@@ -40,3 +40,12 @@ def test_unknown_adduct_gives_nan():
 def test_ppm_window():
     lo, hi = ppm_window(1_000_000.0, 10)
     assert (lo, hi) == pytest.approx((999_990.0, 1_000_010.0))
+
+
+def test_in_any_window():
+    from casmi.chem import in_any_window
+
+    values = np.array([100.0, 100.002, 150.0, 200.0005])
+    centers = np.array([200.0, np.nan, 100.0])
+    assert in_any_window(values, centers, ppm=10).tolist() == [True, False, False, True]
+    assert not in_any_window(values, np.array([np.nan]), ppm=10).any()

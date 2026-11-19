@@ -11,7 +11,7 @@ import time
 import numpy as np
 import pandas as pd
 
-from casmi.chem import neutral_mass
+from casmi.chem import in_any_window, neutral_mass
 from casmi.data import PEAKS_INT, PEAKS_MZ, ROOT, STRUCTURE_MASS, load_train_meta
 from casmi.evaluation import summarize
 from casmi.library_search import LibrarySearch
@@ -21,14 +21,6 @@ from casmi.splits import KEY, Split
 log = logging.getLogger(__name__)
 SPLITS = ROOT / "data" / "splits"
 RESULTS = ROOT / "results"
-
-
-def _in_any_window(values: np.ndarray, centers: np.ndarray, ppm: float) -> np.ndarray:
-    """Mask of `values` lying within `ppm` of at least one of `centers`."""
-    centers = np.sort(centers[np.isfinite(centers)])
-    idx = np.clip(np.searchsorted(centers, values), 1, len(centers) - 1)
-    nearest = np.minimum(np.abs(values - centers[idx - 1]), np.abs(values - centers[idx]))
-    return nearest <= values * ppm * 1e-6
 
 
 def evaluate(meta, mz, it, split: Split, scenario: str, ppm: float) -> dict:
@@ -41,7 +33,7 @@ def evaluate(meta, mz, it, split: Split, scenario: str, ppm: float) -> dict:
         }
     )
     ref_rows = split.reference_rows(meta, scenario)
-    ref_rows = ref_rows[_in_any_window(meta["mass"].to_numpy()[ref_rows], queries["mass"].to_numpy(), ppm)]
+    ref_rows = ref_rows[in_any_window(meta["mass"].to_numpy()[ref_rows], queries["mass"].to_numpy(), ppm)]
     ref = pd.DataFrame(
         {
             KEY: meta[KEY].to_numpy()[ref_rows],

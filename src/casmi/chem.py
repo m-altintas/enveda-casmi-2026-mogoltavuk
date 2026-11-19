@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import math
 
-from rdkit import Chem, RDLogger
-from rdkit.Chem.Descriptors import ExactMolWt
-
-RDLogger.DisableLog("rdApp.*")
+import numpy as np
 
 PROTON = 1.007276
 H2O = 18.010565
@@ -32,7 +29,15 @@ ADDUCT_SHIFTS: dict[str, tuple[int, float]] = {
 
 
 def exact_mass(smiles: str) -> float:
-    """Monoisotopic mass of the neutral structure, NaN if RDKit cannot parse it."""
+    """Monoisotopic mass of the neutral structure, NaN if RDKit cannot parse it.
+
+    RDKit is imported here, not at module level: the Kaggle image lacks it and inference only
+    needs `neutral_mass`.
+    """
+    from rdkit import Chem, RDLogger
+    from rdkit.Chem.Descriptors import ExactMolWt
+
+    RDLogger.DisableLog("rdApp.*")
     mol = Chem.MolFromSmiles(smiles) if isinstance(smiles, str) else None
     return ExactMolWt(mol) if mol is not None else math.nan
 
@@ -48,3 +53,14 @@ def neutral_mass(precursor_mz: float, adduct: str) -> float:
 def ppm_window(mass: float, ppm: float) -> tuple[float, float]:
     delta = mass * ppm * 1e-6
     return mass - delta, mass + delta
+
+
+def in_any_window(values: np.ndarray, centers: np.ndarray, ppm: float) -> np.ndarray:
+    """Mask of `values` lying within `ppm` (relative to the value) of any finite centre."""
+    centers = np.sort(centers[np.isfinite(centers)])
+    if len(centers) == 0:
+        return np.zeros(len(values), dtype=bool)
+    idx = np.clip(np.searchsorted(centers, values), 1, max(len(centers) - 1, 1))
+    nearest = np.abs(values - centers[np.minimum(idx, len(centers) - 1)])
+    nearest = np.minimum(nearest, np.abs(values - centers[idx - 1]))
+    return nearest <= values * ppm * 1e-6
