@@ -10,6 +10,9 @@ ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR = ROOT / "data" / "raw"
 INTERIM_DIR = ROOT / "data" / "interim"
 CANONICAL_KEYS = INTERIM_DIR / "canonical_ik14.parquet"
+STRUCTURE_MASS = INTERIM_DIR / "structure_mass.parquet"
+PEAKS_MZ = INTERIM_DIR / "peaks_mz.npy"
+PEAKS_INT = INTERIM_DIR / "peaks_int.npy"
 META_COLUMNS = [
     "inchikey14",
     "normalized_smiles",
@@ -18,6 +21,7 @@ META_COLUMNS = [
     "precursor_mz",
     "precursor_error_ppm",
     "num_peaks",
+    "ionization_mode",
 ]
 
 
@@ -35,6 +39,6 @@ def load_train_meta(
     meta = pd.read_parquet(path, columns=META_COLUMNS)
     keys = pd.read_parquet(canonical_keys).set_index("normalized_smiles")["ik14c"]
     meta["ik14c"] = meta["normalized_smiles"].map(keys)
-    for col in ("ingest_lib", "adduct"):
+    for col in ("ingest_lib", "adduct", "ionization_mode"):
         meta[col] = meta[col].astype("category")
     return meta.reset_index(drop=True)

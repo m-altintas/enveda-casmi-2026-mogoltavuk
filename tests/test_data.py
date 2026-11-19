@@ -14,6 +14,7 @@ def _write(tmp_path):
             "precursor_mz": [47.05, 47.05, 45.03],
             "precursor_error_ppm": [0.1, 0.2, 0.3],
             "num_peaks": [3, 4, 5],
+            "ionization_mode": ["positive", "positive", "negative"],
             "ms2_mzs": [[1.0], [2.0], [3.0]],
         },
         index=[10, 11, 12],
