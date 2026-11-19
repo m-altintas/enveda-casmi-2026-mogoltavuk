@@ -28,3 +28,17 @@ def test_featurize_bins_fragments_losses_and_metadata():
 def test_model_output_shape():
     m = FingerprintMLP(hidden=32, n_bits=16)
     assert m(torch.zeros(3, N_FEATURES)).shape == (3, 16)
+
+
+def test_molecule_probs_averages_spectra(tmp_path):
+    from casmi.fpmodel import load_model, molecule_probs
+
+    m = FingerprintMLP(hidden=8)
+    torch.save({"state": m.state_dict(), "hidden": 8}, tmp_path / "m.pt")
+    model = load_model(tmp_path / "m.pt", torch.device("cpu"))
+    mz = np.array([[100.0, 0.0], [120.0, 0.0], [90.0, 0.0]], dtype=np.float32)
+    it = np.array([[1.0, 0.0]] * 3, dtype=np.float32)
+    p = molecule_probs(model, np.array(["a", "a", "b"]), mz, it, np.array([200.0] * 3),
+                       np.array(["[M+H]+"] * 3), np.array([199.0] * 3), torch.device("cpu"))
+    assert list(p.index) == ["a", "b"] and p.shape[1] == 2048
+    assert ((p.to_numpy() > 0) & (p.to_numpy() < 1)).all()

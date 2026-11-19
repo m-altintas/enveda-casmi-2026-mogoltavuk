@@ -14,6 +14,12 @@ def test_pubchem_table_caps_by_documentation(db_dir):  # noqa: F811
     assert t["pc_smiles"].tolist() == ["CN", "CCO"]
     assert t["pop"].tolist() == [8.0, 3.0]
     assert np.allclose(t["mass_err_ppm"], [2.5, 5.0]) and t["np"].tolist() == [-1, 2]
+    assert t["lsid"].dtype == np.float32 and t["np"].dtype == np.int16  # empty window of m2 dropped
+
+
+def test_pubchem_table_all_empty(db_dir):  # noqa: F811
+    t = pubchem_table(CandidateDB.open(db_dir), pd.Series({"m": 999.0}))
+    assert t.empty and "pop" in t
 
 
 def test_merge_tables_joins_on_raw_key():

@@ -22,13 +22,18 @@ def pubchem_table(db: CandidateDB, masses: pd.Series, ppm: float = PPM, cap: int
     frames = []
     for mol, mass in masses.items():
         w = db.window(mass, ppm, with_smiles=False)
+        if w.empty:
+            continue
         w = w.sort_values(["lsid", "lpmid"], ascending=False, kind="stable").head(cap)
         if with_smiles and len(w):
             by_part = {p.name: p for p in db.parts}
             w = w.assign(pc_smiles=[by_part[p].smiles_of([r])[0] for p, r in zip(w["part"], w["row"])])
         frames.append(w.assign(molecule_id=mol, mass_err_ppm=(w["mass"] - mass) / mass * 1e6))
     out = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=cols[:-1] if with_smiles else cols)
-    out["pop"] = out["lsid"].astype(np.float32) + out["lpmid"].astype(np.float32)
+    for col in ("lsid", "lpmid", "mass_err_ppm"):
+        out[col] = out[col].astype(np.float32)
+    out["np"] = out["np"].astype(np.int16)
+    out["pop"] = out["lsid"] + out["lpmid"]
     return out.reindex(columns=cols)
 
 

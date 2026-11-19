@@ -66,3 +66,24 @@ class FingerprintMLP(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.net(x)
+
+
+def load_model(path, device: torch.device) -> FingerprintMLP:
+    ckpt = torch.load(path, map_location=device)
+    model = FingerprintMLP(hidden=ckpt["hidden"]).to(device).eval()
+    model.load_state_dict(ckpt["state"])
+    return model
+
+
+def molecule_probs(
+    model: FingerprintMLP, ids: np.ndarray, mz: np.ndarray, it: np.ndarray, precursor: np.ndarray,
+    adducts: np.ndarray, mass: np.ndarray, device: torch.device,
+) -> "pd.DataFrame":
+    """Fingerprint bit probabilities averaged over each molecule's spectra (index = molecule)."""
+    import pandas as pd
+
+    arrays = (mz, it, precursor.astype(np.float32), adduct_index(adducts), mass.astype(np.float32))
+    with torch.no_grad():
+        x = featurize(*(torch.from_numpy(np.ascontiguousarray(a)).to(device) for a in arrays))
+        probs = torch.sigmoid(model(x).float()).cpu().numpy()
+    return pd.DataFrame(probs, index=np.asarray(ids)).groupby(level=0).mean()

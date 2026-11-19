@@ -4,8 +4,11 @@ structures.parquet: normalized_smiles, ik14c, mass and the raw inchikey14 seen i
 join library candidates to PubChem rows).
 """
 
+import argparse
 import json
 import shutil
+
+from pathlib import Path
 
 import pandas as pd
 
@@ -13,21 +16,30 @@ from casmi.data import CANONICAL_KEYS, RAW_DIR, ROOT, STRUCTURE_MASS
 
 OUT = ROOT / "build" / "kaggle_dataset"
 SLUG = "maltintas/casmi-mogoltavuk-code"
-RANKER = "nofp"
+RANKER = "fp"  # models/ranker_<RANKER>_all.txt
+FP_MODEL = "fpmlp_v1"  # models/<FP_MODEL>.pt, shipped as fpmodel.pt (None to skip)
 
 
 def main() -> None:
-    shutil.rmtree(OUT, ignore_errors=True)
-    shutil.copytree(ROOT / "src" / "casmi", OUT / "src" / "casmi", ignore=shutil.ignore_patterns("__pycache__"))
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--ranker", default=f"ranker_{RANKER}_all", help="model file stem under models/")
+    ap.add_argument("--fp-model", default=FP_MODEL, help="model file stem under models/, or 'none'")
+    ap.add_argument("--out", default=str(OUT))
+    args = ap.parse_args()
+    out = Path(args.out)
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.copytree(ROOT / "src" / "casmi", out / "src" / "casmi", ignore=shutil.ignore_patterns("__pycache__"))
     keys = pd.read_parquet(CANONICAL_KEYS)
     mass = pd.read_parquet(STRUCTURE_MASS)
     raw = pd.read_parquet(RAW_DIR / "train.parquet", columns=["normalized_smiles", "inchikey14"]).drop_duplicates()
     raw = raw.drop_duplicates("normalized_smiles")
     s = keys.merge(mass, on="normalized_smiles", how="outer").merge(raw, on="normalized_smiles", how="left")
-    s.to_parquet(OUT / "structures.parquet", index=False)
-    shutil.copy(ROOT / "models" / f"ranker_{RANKER}_all.txt", OUT / "ranker.txt")
+    s.to_parquet(out / "structures.parquet", index=False)
+    shutil.copy(ROOT / "models" / f"{args.ranker}.txt", out / "ranker.txt")
+    if args.fp_model != "none":
+        shutil.copy(ROOT / "models" / f"{args.fp_model}.pt", out / "fpmodel.pt")
     meta = {"title": "casmi-mogoltavuk-code", "id": SLUG, "licenses": [{"name": "other"}]}
-    (OUT / "dataset-metadata.json").write_text(json.dumps(meta, indent=2))
+    (out / "dataset-metadata.json").write_text(json.dumps(meta, indent=2))
 
 
 if __name__ == "__main__":

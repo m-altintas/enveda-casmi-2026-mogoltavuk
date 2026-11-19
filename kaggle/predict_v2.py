@@ -2,12 +2,15 @@
 
 Runs offline. Inputs: the competition data, the public dataset
 dmitriigluzdov/casmi26-pubchem-popularity-prior (PubChem tier) and our private code dataset
-(`src/casmi`, `structures.parquet`, `ranker.txt`). Locally, set CASMI_COMP_DIR, CASMI_CODE_DIR,
+(`src/casmi`, `structures.parquet`, `ranker.txt`, optional `fpmodel.pt`). With `fpmodel.pt`
+present, candidates also get the fingerprint-model score; RDKit is then installed offline from
+the metric's wheel dataset (metric/rdkit-2026-3-3-wheel) when the image lacks it. Locally, set CASMI_COMP_DIR, CASMI_CODE_DIR,
 CASMI_PUBCHEM_DIR and CASMI_OUT.
 """
 
 import logging
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -44,7 +47,41 @@ from casmi.submission import fill_by_mass, to_frame  # noqa: E402
 log = logging.getLogger("predict")
 
 
-def library_scores(structures: pd.DataFrame, queries: pd.DataFrame) -> pd.DataFrame:
+def ensure_rdkit() -> None:
+    try:
+        import rdkit  # noqa: F401
+    except ImportError:
+        wheels = sorted(Path("/kaggle/input").rglob("rdkit-*.whl"))
+        if not wheels:
+            raise
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "--no-index", "--no-deps", str(wheels[-1])])
+
+
+def fingerprint_scores(t: pd.DataFrame, test: pd.DataFrame, q_mz: np.ndarray, q_int: np.ndarray) -> np.ndarray:
+    """Continuous Tanimoto between each candidate and its molecule's predicted fingerprint."""
+    import torch
+
+    ensure_rdkit()
+    from casmi.fingerprints import N_BITS, morgan_packed, tanimoto_to_probs
+    from casmi.fpmodel import load_model, molecule_probs
+
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = load_model(CODE / "fpmodel.pt", dev)
+    adducts = test["adduct"].astype(str).to_numpy()
+    prec = test["precursor_mz"].to_numpy(np.float64)
+    mass = np.array([neutral_mass(p, a) for p, a in zip(prec, adducts)])
+    probs = molecule_probs(model, test["molecule_id"].to_numpy(), q_mz, q_int, prec, adducts, mass, dev)
+    packed = morgan_packed(t["smiles"].fillna("").tolist(), n_jobs=os.cpu_count() or 1)
+    tani = np.zeros(len(t), dtype=np.float32)
+    for mol, idx in t.groupby("molecule_id", sort=False).indices.items():
+        bits = np.unpackbits(packed[idx], axis=1)[:, :N_BITS]
+        tani[idx] = tanimoto_to_probs(probs.loc[mol].to_numpy(np.float32), bits)
+    log.info("fingerprint scores for %d candidates", len(t))
+    return tani
+
+
+def library_scores(structures: pd.DataFrame, queries: pd.DataFrame):
+    """Library cosine table, plus the query peaks (q_mz, q_int) for later stages."""
     train = pd.read_parquet(COMP / "train.parquet", columns=["normalized_smiles", "ionization_mode"])
     train = train.join(structures, on="normalized_smiles")
     ref_rows = np.flatnonzero(in_any_window(train["mass"].to_numpy(), queries["mass"].to_numpy(), PPM))
@@ -60,7 +97,7 @@ def library_scores(structures: pd.DataFrame, queries: pd.DataFrame) -> pd.DataFr
             "ionization_mode": train["ionization_mode"].astype(str).to_numpy()[ref_rows],
         }
     )
-    return LibrarySearch(ref, ref_mz, ref_int, ppm=PPM).score_table(queries, q_mz, q_int)
+    return LibrarySearch(ref, ref_mz, ref_int, ppm=PPM).score_table(queries, q_mz, q_int), q_mz, q_int
 
 
 def main() -> None:
@@ -77,20 +114,25 @@ def main() -> None:
     log.info("test: %d spectra, %d molecules", len(test), test.molecule_id.nunique())
     masses = queries.groupby("molecule_id")["mass"].median()
 
-    lib = library_scores(structures, queries)
+    lib, q_mz, q_int = library_scores(structures, queries)
     pc = pubchem_table(CandidateDB.open(PUBCHEM), masses.dropna(), with_smiles=True)
     raw_key = structures.dropna(subset=["ik14c"]).drop_duplicates("ik14c").set_index("ik14c")["inchikey14"]
-    t = add_features(merge_tables(pc, lib, raw_key))
+    t = merge_tables(pc, lib, raw_key)
+    t["smiles"] = t["pc_smiles"].fillna(t["lib_smiles"])  # PubChem SMILES first, as in CV fingerprints
+    t = t.dropna(subset=["smiles"]).reset_index(drop=True)
+    if (CODE / "fpmodel.pt").exists():
+        t["tani"] = fingerprint_scores(t, test, q_mz, q_int)
+    t = add_features(t)
     booster = lgb.Booster(model_file=str(CODE / "ranker.txt"))
     t["score"] = booster.predict(t[booster.feature_name()])
-    t["smiles"] = t["lib_smiles"].fillna(t["pc_smiles"])
-    t = t.dropna(subset=["smiles"]).sort_values(["molecule_id", "score"], ascending=[True, False], kind="stable")
-    ranked = {m: g["smiles"].head(MAX_RANK).tolist() for m, g in t.groupby("molecule_id", sort=True)}
+    t = t.sort_values(["molecule_id", "score"], ascending=[True, False], kind="stable")
+    ids = sorted(test["molecule_id"].unique())
+    ranked = {m: [] for m in ids}  # molecules without any candidate still get filled below
+    ranked.update({m: g["smiles"].head(MAX_RANK).tolist() for m, g in t.groupby("molecule_id", sort=True)})
     log.info("candidates: %d rows, molecules with candidates %d", len(t), len(ranked))
 
     pool = structures.reset_index().dropna(subset=["mass"]).drop_duplicates("ik14c")[["normalized_smiles", "mass"]]
     ranked = fill_by_mass(ranked, masses.to_dict(), pool.rename(columns={"normalized_smiles": "smiles"}))
-    ids = sorted(test["molecule_id"].unique())
     to_frame(ranked, ids).to_csv(OUT, index=False)
     log.info("wrote %s (%d molecules)", OUT, len(ids))
 
