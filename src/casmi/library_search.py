@@ -42,19 +42,37 @@ class LibrarySearch:
         hi = np.searchsorted(self._sorted_mass, mass + delta, side="right")
         return self._order[lo:hi]
 
-    def _rank_molecule(self, q: pd.DataFrame, qx) -> list[str]:
+    def _score_molecule(self, q: pd.DataFrame, qx) -> pd.Series:
+        """Best same-mode cosine per candidate structure (index ik14c, sorted by key)."""
         mass = float(np.nanmedian(q["mass"].to_numpy()))
         rows = self._candidates(mass) if np.isfinite(mass) else np.array([], dtype=int)
         if len(rows) == 0:
-            return []
+            return pd.Series(dtype=np.float32, name="cos")
         sim = cosine_matrix(qx, self._x[rows])
         same_mode = q["ionization_mode"].to_numpy()[:, None] == self.ref["ionization_mode"].to_numpy()[rows][None, :]
         best = np.where(same_mode, sim, 0.0).max(axis=0)
-        scores = pd.DataFrame({"ik14c": self.ref["ik14c"].to_numpy()[rows], "s": best})
-        per_struct = scores.groupby("ik14c", sort=True)["s"].max()
+        scores = pd.DataFrame({"ik14c": self.ref["ik14c"].to_numpy()[rows], "cos": best})
+        return scores.groupby("ik14c", sort=True)["cos"].max()
+
+    def _rank_molecule(self, q: pd.DataFrame, qx) -> list[str]:
+        per_struct = self._score_molecule(q, qx)
         top = per_struct.sort_values(ascending=False, kind="stable").index[: self.max_rank]
-        smiles = self.ref.drop_duplicates("ik14c").set_index("ik14c")["smiles"]
-        return smiles.loc[top].tolist()
+        return self._smiles.loc[top].tolist()
+
+    @property
+    def _smiles(self) -> pd.Series:
+        return self.ref.drop_duplicates("ik14c").set_index("ik14c")["smiles"]
+
+    def score_table(self, queries: pd.DataFrame, q_mz: np.ndarray, q_int: np.ndarray) -> pd.DataFrame:
+        """Every mass-matched candidate of every molecule with its cosine (no rank cut)."""
+        qx = binned_matrix(q_mz, q_int)
+        smiles = self._smiles
+        frames = []
+        for mol, idx in queries.groupby("molecule_id", sort=True).indices.items():
+            s = self._score_molecule(queries.iloc[idx], qx[idx])
+            frames.append(pd.DataFrame({"molecule_id": mol, "ik14c": s.index, "smiles": smiles.loc[s.index].to_numpy(),
+                                        "cos": s.to_numpy()}))
+        return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["molecule_id", "ik14c", "smiles", "cos"])
 
     def rank(self, queries: pd.DataFrame, q_mz: np.ndarray, q_int: np.ndarray) -> dict[str, list[str]]:
         """`queries` columns: molecule_id, mass (neutral, per spectrum), ionization_mode."""

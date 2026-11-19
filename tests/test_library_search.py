@@ -1,3 +1,4 @@
+import pytest
 import numpy as np
 import pandas as pd
 
@@ -61,3 +62,12 @@ def test_at_most_max_rank_candidates():
     search = LibrarySearch(many, mz, np.ones_like(mz))
     q, qmz, qit = _queries([[50.0, 60.0]], [100.0], ["positive"], ["m1"])
     assert len(search.rank(q, qmz, qit)["m1"]) == 25
+
+
+def test_score_table_keeps_every_candidate_with_its_cosine():
+    q, mz, it = _queries([[70.0, 80.0], [50.0, 60.0]], [100.0, 300.0], ["positive"] * 2, ["m1", "m2"])
+    t = _search(ppm=10).score_table(q, mz, it)
+    assert list(t.columns) == ["molecule_id", "ik14c", "smiles", "cos"]
+    m1 = t[t.molecule_id == "m1"].set_index("ik14c")["cos"]
+    assert m1["ISO2"] == pytest.approx(1.0, abs=1e-5) and m1["ISO1"] == 0.0
+    assert t[t.molecule_id == "m2"]["ik14c"].tolist() == ["FAR"]
