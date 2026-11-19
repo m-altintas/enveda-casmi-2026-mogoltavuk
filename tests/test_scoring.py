@@ -72,3 +72,8 @@ def test_empty_truth_and_unknown_ids_raise():
 
 def test_official_cross_check_does_not_turn_empty_lists_into_hits():
     assert official_mrr({}, {"m": "C"}) == 0.0
+
+
+def test_unparseable_answer_raises():
+    with pytest.raises(ValueError):
+        mrr({"m": ["CCO"]}, {"m": "not a molecule"})

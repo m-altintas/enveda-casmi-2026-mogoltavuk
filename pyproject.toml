@@ -13,3 +13,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "src"]
 addopts = "--doctest-modules -q"
+
+[tool.coverage.run]
+# Vendored verbatim from Kaggle; validated by its own doctests.
+omit = ["src/casmi/official_metric.py"]

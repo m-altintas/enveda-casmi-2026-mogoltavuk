@@ -148,3 +148,8 @@ def test_split_roundtrip_and_dataset_check(tmp_path, meta):
     assert loaded == split
     with pytest.raises(ValueError):
         loaded.reference_rows(meta.iloc[:-1], "S1")  # different dataset length
+
+
+def test_meta_without_metric_key_is_rejected(meta):
+    with pytest.raises(ValueError):
+        make_np_split(meta.drop(columns=[KEY]))
