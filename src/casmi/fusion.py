@@ -34,6 +34,22 @@ def fuse(t: pd.DataFrame, p: FusionParams) -> np.ndarray:
     return protect + p.a * cos + p.w_pop * t["pop"].fillna(0.0).to_numpy(np.float64) + p.w_fp * tani
 
 
+def library_gate(t: pd.DataFrame, score: np.ndarray, tau: float, top_only: bool = True) -> np.ndarray:
+    """Return a new score where strong library matches (cos >= tau) outrank everything else.
+
+    top_only: only each molecule's best library match moves up; otherwise every match >= tau
+    does, ordered by cosine. Rows of `t` must line up with `score`.
+    """
+    cos = t["cos"].fillna(-1.0).to_numpy(np.float64)
+    gated = cos >= tau
+    if top_only:
+        best_row = pd.Series(cos).groupby(t["molecule_id"].to_numpy()).idxmax().to_numpy()
+        is_best = np.zeros(len(cos), dtype=bool)
+        is_best[best_row] = True  # first row on ties
+        gated &= is_best
+    return np.where(gated, PROTECT_BONUS + cos, np.asarray(score, dtype=np.float64))
+
+
 def expected_ranks(mol: np.ndarray, score: np.ndarray, hit: np.ndarray) -> pd.Series:
     """Expected rank (random tie-break) of each molecule's best-scoring answer; inf if absent.
 

@@ -25,3 +25,22 @@ def test_expected_ranks_with_ties_and_missing_answers():
 def test_expected_ranks_requires_sorted_molecules():
     with pytest.raises(ValueError):
         expected_ranks(np.array(["b", "a"]), np.zeros(2), np.zeros(2, dtype=bool))
+
+
+def test_library_gate_moves_only_best_strong_match():
+    t = pd.DataFrame({"molecule_id": ["a", "a", "a", "b", "b"],
+                      "cos": [0.95, 0.92, np.nan, 0.5, np.nan]})
+    score = np.array([0.0, 0.0, 9.0, 0.0, 9.0])
+    from casmi.fusion import library_gate
+    top = library_gate(t, score, tau=0.9)
+    assert top[0] > top[2] > top[1]  # best match first, second match keeps its ranker score
+    assert top[4] > top[3]  # molecule b: no strong match, untouched
+    both = library_gate(t, score, tau=0.9, top_only=False)
+    assert both[0] > both[1] > both[2]
+
+
+def test_library_gate_keeps_one_row_on_cosine_ties():
+    from casmi.fusion import library_gate
+    t = pd.DataFrame({"molecule_id": ["a", "a"], "cos": [0.95, 0.95]})
+    out = library_gate(t, np.zeros(2), tau=0.9)
+    assert (out > 1e5).sum() == 1
