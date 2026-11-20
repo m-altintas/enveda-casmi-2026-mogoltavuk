@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from casmi.data import ROOT
+from casmi.docweight import doc_weights
 from casmi.fusion import expected_ranks, mrr_from_ranks
 from casmi.ranker import FEATURES, add_features, subsample
 from casmi.splits import Split
@@ -46,12 +47,21 @@ def load(name: str, scenario: str, model: str | None) -> pd.DataFrame:
     return add_features(t)
 
 
-def training_frame(tables: dict, name: str) -> pd.DataFrame:
+def s2_doc_weights(t: pd.DataFrame, target) -> pd.Series:
+    """Per-molecule casmi.docweight weights for S2 rows (answers outside the tier get 1)."""
+    ans = t[t["hit"]].groupby("molecule_id")[["lsid", "lpmid"]].first().dropna()
+    w = pd.Series(doc_weights(ans["lsid"].to_numpy(), ans["lpmid"].to_numpy(), target["lsid"], target["lpmid"]),
+                  index=ans.index)
+    return t["molecule_id"].map(w).fillna(1.0)
+
+
+def training_frame(tables: dict, name: str, target=None) -> pd.DataFrame:
     parts = []
     for scenario, w in (("S1", MIX_S1), ("S2", 1 - MIX_S1)):
         t = subsample(tables[name, scenario])
         t = t[t.groupby("molecule_id")["hit"].transform("any")]
-        parts.append(t.assign(group=scenario + "/" + t["molecule_id"], weight=w))
+        weight = w * s2_doc_weights(t, target) if (target is not None and scenario == "S2") else w
+        parts.append(t.assign(group=scenario + "/" + t["molecule_id"], weight=weight))
     return pd.concat(parts, ignore_index=True).sort_values("group", kind="stable")
 
 
@@ -60,15 +70,18 @@ def main() -> None:
     ap.add_argument("--model", default=None, help="fingerprint model whose tani scores to join")
     ap.add_argument("--tag", default="v1")
     ap.add_argument("--rounds", type=int, default=300)
+    ap.add_argument("--docweight", action="store_true",
+                    help="weight S2 molecules to the class-2 documentation profile (data/interim/doc_target.npz)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     feats = [f for f in FEATURES if args.model or not f.startswith("tani")]
+    target = np.load(ROOT / "data" / "interim" / "doc_target.npz") if args.docweight else None
 
     tables = {(n, s): load(n, s, args.model) for n in NAMES for s in ("S1", "S2")}
     sizes = {n: len(Split.load(SPLITS / f"{n}.npz").truth) for n in NAMES}
-    report = {"features": feats, "mix_s1": MIX_S1}
+    report = {"features": feats, "mix_s1": MIX_S1, "docweight": args.docweight}
     for train, test in (NAMES, NAMES[::-1]):
-        tr = training_frame(tables, train)
+        tr = training_frame(tables, train, target)
         ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],
                          group=tr.groupby("group", sort=False).size().to_numpy())
         booster = lgb.train(PARAMS, ds, num_boost_round=args.rounds)
@@ -85,7 +98,7 @@ def main() -> None:
         report[f"train_{train}_test_{test}"] = res
         log.info("train %s -> test %s: %s", train, test, {k: v for k, v in res.items() if k != "importance"})
     # Deployment model: both splits, same settings (no score: nothing is left out).
-    tr = pd.concat([training_frame(tables, n).assign(group=lambda d, n=n: n + "/" + d["group"]) for n in NAMES])
+    tr = pd.concat([training_frame(tables, n, target).assign(group=lambda d, n=n: n + "/" + d["group"]) for n in NAMES])
     tr = tr.sort_values("group", kind="stable")
     ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],
                      group=tr.groupby("group", sort=False).size().to_numpy())

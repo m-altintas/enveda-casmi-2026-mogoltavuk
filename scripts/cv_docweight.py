@@ -1,0 +1,93 @@
+"""Ranker CV on holdout folds, with and without class-2 documentation weighting in training.
+
+np_examples covers too little of the class-2 documentation profile to be weighted, so the
+weighted score is measured on holdout only: holdout molecules are split into two folds; each
+fold is scored by a ranker trained on np_examples plus the other fold. Reports S1, S2 and
+documentation-weighted S2 (answers inside the PubChem tier), averaged over folds.
+Writes results/cv_docweight.csv.
+"""
+
+import argparse
+import logging
+import sys
+from pathlib import Path
+from zlib import crc32
+
+import lightgbm as lgb
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).parent))
+from train_ranker import PARAMS, load, training_frame  # noqa: E402
+
+from casmi.data import ROOT  # noqa: E402
+from casmi.docweight import doc_weights  # noqa: E402
+from casmi.fusion import expected_ranks, library_gate  # noqa: E402
+from casmi.ranker import FEATURES  # noqa: E402
+from casmi.scoring import MAX_RANK  # noqa: E402
+from casmi.splits import Split  # noqa: E402
+
+log = logging.getLogger(__name__)
+HOLD, NP = "holdout_2000_s0", "np_examples"
+
+
+def fold_of(ids: pd.Series) -> np.ndarray:
+    return np.array([crc32(str(m).encode()) % 2 for m in ids])
+
+
+def rr(t: pd.DataFrame, score: np.ndarray, ids: np.ndarray) -> pd.Series:
+    ranks = expected_ranks(t["molecule_id"].to_numpy(), score, t["hit"].to_numpy())
+    return pd.Series(np.where(ranks <= MAX_RANK, 1.0 / ranks, 0.0), index=ranks.index).reindex(ids).fillna(0.0)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--model", default="fpmlp_v1")
+    ap.add_argument("--rounds", type=int, default=300)
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    target = np.load(ROOT / "data" / "interim" / "doc_target.npz")
+    feats = [f for f in FEATURES if args.model or not f.startswith("tani")]
+    tables = {(n, s): load(n, s, args.model) for n in (HOLD, NP) for s in ("S1", "S2")}
+    ids = np.array(sorted(Split.load(ROOT / "data" / "splits" / f"{HOLD}.npz").truth))
+    folds = fold_of(pd.Series(ids))
+    rows, per_mol = [], []
+    for weighted in (False, True):
+        tg = target if weighted else None
+        for k in (0, 1):
+            test_ids = ids[folds == k]
+            sub = {s: tables[HOLD, s][~tables[HOLD, s]["molecule_id"].isin(test_ids)] for s in ("S1", "S2")}
+            tr = pd.concat([
+                training_frame({(NP, s): tables[NP, s] for s in ("S1", "S2")}, NP, tg).assign(src="np"),
+                training_frame({(HOLD, s): sub[s] for s in ("S1", "S2")}, HOLD, tg).assign(src="ho"),
+            ])
+            tr = tr.assign(group=tr["src"] + "/" + tr["group"]).sort_values("group", kind="stable")
+            ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],
+                             group=tr.groupby("group", sort=False).size().to_numpy())
+            booster = lgb.train(PARAMS, ds, num_boost_round=args.rounds)
+            for s in ("S1", "S2"):
+                t = tables[HOLD, s][tables[HOLD, s]["molecule_id"].isin(test_ids)].reset_index(drop=True)
+                base = booster.predict(t[feats])
+                ans = t[t["hit"]].groupby("molecule_id")[["lsid", "lpmid"]].first().dropna()
+                for tau in (2.0, 0.9):
+                    r = rr(t, library_gate(t, base, tau), test_ids)
+                    row = dict(train_weighted=weighted, fold=k, gate=tau, scenario=s, mrr=float(r.mean()))
+                    if s == "S2":
+                        w = doc_weights(ans["lsid"].to_numpy(), ans["lpmid"].to_numpy(), target["lsid"],
+                                        target["lpmid"])
+                        row["mrr_in_tier_w"] = float(np.average(r.reindex(ans.index), weights=w))
+                        per_mol.append(ans.assign(rr=r.reindex(ans.index), train_weighted=weighted, gate=tau))
+                    rows.append(row)
+            log.info("weighted=%s fold %d done", weighted, k)
+    df = pd.DataFrame(rows)
+    df.to_csv(ROOT / "results" / "cv_docweight.csv", index=False)
+    pm = pd.concat(per_mol)
+    pm.to_csv(ROOT / "results" / "cv_docweight_molecules.csv")
+    pm = pm[(pm["gate"] == 2.0) & ~pm["train_weighted"]]
+    band = pd.cut(pm["lsid"], [0, 1.5, 2.5, 3.5, 5, np.inf], include_lowest=True)
+    print(pm.groupby([band, pm["lpmid"] > 0], observed=True)["rr"].agg(["mean", "size"]).round(3).to_string())
+    print(df.groupby(["train_weighted", "gate", "scenario"])[["mrr", "mrr_in_tier_w"]].mean().round(3).to_string())
+
+
+if __name__ == "__main__":
+    main()
