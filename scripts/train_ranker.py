@@ -73,14 +73,15 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=300)
     ap.add_argument("--docweight", action="store_true",
                     help="weight S2 molecules to the class-2 documentation profile (data/interim/doc_target.npz)")
+    ap.add_argument("--drop", nargs="*", default=[], help="feature name prefixes to leave out (e.g. lsid lpmid pop)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     target = np.load(ROOT / "data" / "interim" / "doc_target.npz") if args.docweight else None
 
     tables = {(n, s): load(n, s, args.model) for n in NAMES for s in ("S1", "S2")}
-    feats = select_features(tables[NAMES[0], "S2"])
+    feats = [f for f in select_features(tables[NAMES[0], "S2"]) if not f.startswith(tuple(args.drop))]
     sizes = {n: len(Split.load(SPLITS / f"{n}.npz").truth) for n in NAMES}
-    report = {"features": feats, "mix_s1": MIX_S1, "docweight": args.docweight}
+    report = {"features": feats, "mix_s1": MIX_S1, "docweight": args.docweight, "drop": args.drop}
     for train, test in (NAMES, NAMES[::-1]):
         tr = training_frame(tables, train, target)
         ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],
