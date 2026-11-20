@@ -1,0 +1,192 @@
+"""Train the dual-head spectrum model: fingerprint BCE + contrastive matching against isomers.
+
+Same data rules as train_fpmodel.py: every structure of the np_examples / holdout_2000_s0
+queries is removed from training AND from the decoy pool, and 2% of the remaining structures are
+held out by key. Decoys for a spectrum are training structures within --decoy-ppm of its
+structure's mass. Validation reports isomer retrieval: top-1 of the true structure against up to
+--val-decoys same-mass structures, by embedding and by predicted-fingerprint Tanimoto.
+
+Writes models/<name>.pt (state, structure encoder, sizes) and models/<name>.json.
+"""
+
+import argparse
+import json
+import logging
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn.functional as F
+
+sys.path.insert(0, str(Path(__file__).parent))
+from train_fpmodel import load_rows, soft_tanimoto, unpack  # noqa: E402
+
+from casmi.chem import neutral_mass  # noqa: E402
+from casmi.contrastive import DualHeadMLP, StructureEncoder, info_nce, isomer_windows, sample_decoys  # noqa: E402
+from casmi.data import INTERIM_DIR, PEAKS_INT, PEAKS_MZ, ROOT, STRUCTURE_MASS  # noqa: E402
+from casmi.fpmodel import adduct_index, featurize  # noqa: E402
+from casmi.splits import KEY  # noqa: E402
+
+log = logging.getLogger(__name__)
+MODELS = ROOT / "models"
+
+
+def decoy_pool(meta: pd.DataFrame, fp_row: pd.Series, train_keys: np.ndarray):
+    """Fingerprint rows of training structures sorted by mass, and each row's position (-1 if absent)."""
+    smiles_mass = pd.read_parquet(STRUCTURE_MASS).set_index("normalized_smiles")["mass"]
+    key_mass = meta.drop_duplicates(KEY).set_index(KEY)["normalized_smiles"].map(smiles_mass)
+    keys = pd.Index(np.unique(train_keys))
+    m = key_mass.reindex(keys).to_numpy()
+    rows = fp_row.reindex(keys).to_numpy()
+    ok = np.isfinite(m) & np.isfinite(rows)
+    order = np.argsort(m[ok], kind="stable")
+    pool_rows, pool_mass = rows[ok][order].astype(np.int64), m[ok][order]
+    pos = np.full(len(fp_row), -1, dtype=np.int64)
+    pos[pool_rows] = np.arange(len(pool_rows))
+    return pool_rows, pool_mass, pos
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--name", default="fpdual_v1")
+    p.add_argument("--epochs", type=int, default=8)
+    p.add_argument("--batch", type=int, default=1024)
+    p.add_argument("--lr", type=float, default=1e-3)
+    p.add_argument("--hidden", type=int, default=2048)
+    p.add_argument("--dim", type=int, default=256)
+    p.add_argument("--decoys", type=int, default=32)
+    p.add_argument("--decoy-ppm", type=float, default=10.0)
+    p.add_argument("--temp", type=float, default=0.07)
+    p.add_argument("--nce-weight", type=float, default=0.1)
+    p.add_argument("--val-decoys", type=int, default=99)
+    p.add_argument("--max-hours", type=float, default=2.5)
+    p.add_argument("--seed", type=int, default=0)
+    args = p.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    torch.manual_seed(args.seed)
+    rng = np.random.default_rng(args.seed)
+    gen = torch.Generator().manual_seed(args.seed)
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    meta, rows, fp_row = load_rows()
+    keys = meta[KEY].to_numpy()[rows]
+    uniq = np.unique(keys)
+    val_keys = set(rng.choice(uniq, size=len(uniq) // 50, replace=False))
+    is_val = np.array([k in val_keys for k in keys])
+    tr, va = rows[~is_val], rows[is_val]
+    va = rng.choice(va, size=min(len(va), 30000), replace=False)
+    pool_rows, pool_mass, pool_pos = decoy_pool(meta, fp_row, keys)  # train + val structures, no CV ones
+    lo, hi = isomer_windows(pool_mass, args.decoy_ppm)
+    log.info("train rows %d, val rows %d, decoy pool %d, median window %d", len(tr), len(va), len(pool_rows),
+             int(np.median(hi - lo)))
+
+    adduct = adduct_index(meta["adduct"].astype(str).to_numpy())
+    prec = meta["precursor_mz"].to_numpy(np.float32)
+    mass = np.array([neutral_mass(a, b) for a, b in zip(prec, meta["adduct"].astype(str))], dtype=np.float32)
+    target = np.nan_to_num(fp_row.reindex(meta[KEY]).to_numpy(), nan=-1).astype(np.int64)
+    mz = torch.from_numpy(np.load(PEAKS_MZ)).to(dev)
+    it = torch.from_numpy(np.load(PEAKS_INT).astype(np.float16)).to(dev)
+    prec_t, adduct_t, mass_t = (torch.from_numpy(a).to(dev) for a in (prec, adduct, mass))
+    target_t = torch.from_numpy(target).to(dev)
+    fps = torch.from_numpy(np.load(INTERIM_DIR / "train_fp.npy")).to(dev)
+    pool_rows_t, pool_pos_t = torch.from_numpy(pool_rows).to(dev), torch.from_numpy(pool_pos).to(dev)
+    lo_t, hi_t = torch.from_numpy(lo).to(dev), torch.from_numpy(hi).to(dev)
+
+    counts = pd.Series(keys[~is_val]).map(pd.Series(keys[~is_val]).value_counts()).to_numpy()
+    prob = 1.0 / np.sqrt(counts)
+    prob /= prob.sum()
+
+    def inputs(idx: np.ndarray):
+        i = torch.from_numpy(idx).to(dev)
+        x = featurize(mz[i], it[i].float(), prec_t[i], adduct_t[i], mass_t[i])
+        return x, target_t[i]
+
+    def decoys(tgt: torch.Tensor, k: int):
+        pos = pool_pos_t[tgt]
+        has = pos >= 0
+        pos_c = pos.clamp(min=0)
+        idx, valid = sample_decoys(lo_t[pos_c], hi_t[pos_c], pos_c, k, gen)
+        return pool_rows_t[idx], valid & has[:, None]
+
+    model = DualHeadMLP(hidden=args.hidden, dim=args.dim).to(dev)
+    senc = StructureEncoder(dim=args.dim).to(dev)
+    params = list(model.parameters()) + list(senc.parameters())
+    opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=1e-4)
+    steps = len(tr) // args.batch
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, args.lr, total_steps=args.epochs * steps)
+    scaler = torch.amp.GradScaler(enabled=dev.type == "cuda")
+    start, history, best = time.time(), [], -1.0
+    for epoch in range(args.epochs):
+        model.train()
+        senc.train()
+        order = rng.choice(tr, size=steps * args.batch, replace=True, p=prob)
+        tot_bce = tot_nce = 0.0
+        for s in range(steps):
+            x, tgt = inputs(order[s * args.batch:(s + 1) * args.batch])
+            dec_rows, valid = decoys(tgt, args.decoys)
+            with torch.autocast(dev.type, dtype=torch.float16, enabled=dev.type == "cuda"):
+                logits, z = model(x)
+                bce = F.binary_cross_entropy_with_logits(logits, unpack(fps[tgt]))
+                z_pos = senc(unpack(fps[tgt]))
+                z_dec = senc(unpack(fps[dec_rows.reshape(-1)])).reshape(len(tgt), args.decoys, -1)
+                nce = info_nce(z.float(), z_pos.float(), z_dec.float(), valid, args.temp,
+                               same=tgt[:, None] == tgt[None, :])
+                loss = bce + args.nce_weight * nce
+            opt.zero_grad(set_to_none=True)
+            scaler.scale(loss).backward()
+            scaler.step(opt)
+            scaler.update()
+            sched.step()
+            tot_bce += bce.item()
+            tot_nce += nce.item()
+            if s % 500 == 0:
+                log.info("epoch %d step %d/%d bce %.4f nce %.3f", epoch, s, steps, bce.item(), nce.item())
+        rec = {"epoch": epoch, "bce": tot_bce / steps, "nce": tot_nce / steps,
+               **evaluate(model, senc, inputs, decoys, fps, va, args.val_decoys),
+               "minutes": round((time.time() - start) / 60, 1)}
+        history.append(rec)
+        log.info(json.dumps(rec))
+        if rec["val_top1_emb"] > best:
+            best = rec["val_top1_emb"]
+            MODELS.mkdir(exist_ok=True)
+            torch.save({"state": model.state_dict(), "struct_state": senc.state_dict(), "hidden": args.hidden,
+                        "dim": args.dim}, MODELS / f"{args.name}.pt")
+        if (time.time() - start) / 3600 > args.max_hours:
+            log.info("time budget reached")
+            break
+    (MODELS / f"{args.name}.json").write_text(json.dumps({"args": vars(args), "history": history}, indent=2))
+
+
+@torch.no_grad()
+def evaluate(model, senc, inputs, decoys, fps, va: np.ndarray, k: int) -> dict:
+    """Isomer retrieval on held-out structures: rank of the truth among same-mass decoys."""
+    model.eval()
+    senc.eval()
+    gen_state = torch.random.get_rng_state()
+    top_emb, top_tani, tani_all, n_dec = [], [], [], []
+    for s in range(0, len(va), 2048):
+        x, tgt = inputs(va[s:s + 2048])
+        logits, z = model(x)
+        dec_rows, valid = decoys(tgt, k)
+        cand = torch.cat([tgt[:, None], dec_rows], 1)
+        bits = unpack(fps[cand.reshape(-1)]).reshape(len(tgt), k + 1, -1)
+        score_emb = torch.einsum("bd,bkd->bk", z, senc(bits.reshape(-1, bits.shape[-1])).reshape(len(tgt), k + 1, -1))
+        prob = torch.sigmoid(logits.float())
+        inter = torch.einsum("bn,bkn->bk", prob, bits)
+        score_t = inter / (prob.sum(1, keepdim=True) + bits.sum(2) - inter).clamp(min=1e-6)
+        mask = torch.cat([torch.ones_like(valid[:, :1]), valid], 1)
+        for score, out in ((score_emb, top_emb), (score_t, top_tani)):
+            sc = score.masked_fill(~mask, -1e9)
+            out.append((sc[:, 1:] < sc[:, :1]).all(1).float().cpu())
+        tani_all.append(soft_tanimoto(prob, bits[:, 0]).cpu())
+        n_dec.append(valid.sum(1).float().cpu())
+    torch.random.set_rng_state(gen_state)
+    return {"val_top1_emb": float(torch.cat(top_emb).mean()), "val_top1_tani": float(torch.cat(top_tani).mean()),
+            "val_tanimoto": float(torch.cat(tani_all).mean()), "val_mean_decoys": float(torch.cat(n_dec).mean())}
+
+
+if __name__ == "__main__":
+    main()
