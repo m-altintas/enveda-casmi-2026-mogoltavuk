@@ -4,7 +4,10 @@ test.parquet = the split's query spectra (molecule_id = metric key), train.parqu
 scenario's reference rows restricted to the query mass windows (the only rows inference reads),
 solution.csv = the answers in the metric's format. Score with scripts/score_submission.py.
 
-Usage: python scripts/make_pseudo_comp.py np_examples S1
+Usage: python scripts/make_pseudo_comp.py np_examples S1 [--full]
+
+--full keeps every reference row (not only the mass windows), for stages that search the whole
+library (analog support); output goes to <split>_<scenario>_full.
 """
 
 import logging
@@ -39,10 +42,27 @@ def take_rows(path, rows: np.ndarray, columns=None) -> pa.Table:
     return pa.concat_tables(out)
 
 
+def write_rows(path, rows: np.ndarray, dest) -> None:
+    """Like take_rows, but streamed to `dest` one row group at a time (constant memory)."""
+    f = pq.ParquetFile(path)
+    writer, start = None, 0
+    for g in range(f.metadata.num_row_groups):
+        n = f.metadata.row_group(g).num_rows
+        sel = rows[(rows >= start) & (rows < start + n)] - start
+        if len(sel):
+            part = f.read_row_group(g).take(pa.array(sel))
+            writer = writer or pq.ParquetWriter(dest, part.schema)
+            writer.write_table(part)
+        start += n
+    if writer:
+        writer.close()
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     name, scenario = sys.argv[1], sys.argv[2]
-    out = ROOT / "data" / "pseudo" / f"{name}_{scenario}"
+    full = "--full" in sys.argv[3:]
+    out = ROOT / "data" / "pseudo" / f"{name}_{scenario}{'_full' if full else ''}"
     out.mkdir(parents=True, exist_ok=True)
     meta = load_train_meta()
     meta["mass"] = meta["normalized_smiles"].map(pd.read_parquet(STRUCTURE_MASS).set_index("normalized_smiles")["mass"])
@@ -58,10 +78,12 @@ def main() -> None:
 
     masses = np.array([neutral_mass(p, a) for p, a in zip(q["precursor_mz"], q["adduct"].astype(str))])
     ref = split.reference_rows(meta, scenario)
-    ref = np.sort(ref[in_any_window(meta["mass"].to_numpy()[ref], masses, PPM)])
+    if not full:
+        ref = ref[in_any_window(meta["mass"].to_numpy()[ref], masses, PPM)]
+    ref = np.sort(ref)
     excluded = split.excluded_structures(scenario)
     ref = ref[~meta[KEY].iloc[ref].isin(excluded).to_numpy()]
-    take_rows(RAW_DIR / "train.parquet", ref).to_pandas().to_parquet(out / "train.parquet", index=False)
+    write_rows(RAW_DIR / "train.parquet", ref, out / "train.parquet")
 
     sol = pd.DataFrame({"molecule_id": list(split.truth), "smiles": list(split.truth.values())})
     sol.to_csv(out / "solution.csv", index=False)
