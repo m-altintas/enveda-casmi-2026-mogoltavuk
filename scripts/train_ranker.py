@@ -20,7 +20,7 @@ import pandas as pd
 from casmi.data import ROOT
 from casmi.docweight import doc_weights
 from casmi.fusion import expected_ranks, mrr_from_ranks
-from casmi.ranker import SPECTRAL_MODEL, add_features, select_features, subsample
+from casmi.ranker import ANALOG, SPECTRAL_MODEL, add_features, select_features, subsample
 from casmi.splits import Split
 
 log = logging.getLogger(__name__)
@@ -36,8 +36,11 @@ PARAMS = dict(
 )
 
 
-def load(name: str, scenario: str, model: str | None) -> pd.DataFrame:
+def load(name: str, scenario: str, model: str | None, analogs: bool = False) -> pd.DataFrame:
     t = pd.read_parquet(RESULTS / f"table_{name}_{scenario}.parquet")
+    if analogs:
+        ana = pd.read_parquet(RESULTS / f"analog_{name}_{scenario}.parquet").drop_duplicates(["molecule_id", "ik14"])
+        t = t.drop(columns=list(ANALOG), errors="ignore").merge(ana, on=["molecule_id", "ik14"], how="left")
     if model:
         fp = pd.read_parquet(RESULTS / f"cands_{model}_{name}.parquet")
         fp = fp[["molecule", "ik14"] + [c for c in SPECTRAL_MODEL if c in fp]]
@@ -73,15 +76,16 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=300)
     ap.add_argument("--docweight", action="store_true",
                     help="weight S2 molecules to the class-2 documentation profile (data/interim/doc_target.npz)")
+    ap.add_argument("--analogs", action="store_true", help="join results/analog_<split>_<scenario>.parquet")
     ap.add_argument("--drop", nargs="*", default=[], help="feature name prefixes to leave out (e.g. lsid lpmid pop)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     target = np.load(ROOT / "data" / "interim" / "doc_target.npz") if args.docweight else None
 
-    tables = {(n, s): load(n, s, args.model) for n in NAMES for s in ("S1", "S2")}
+    tables = {(n, s): load(n, s, args.model, args.analogs) for n in NAMES for s in ("S1", "S2")}
     feats = [f for f in select_features(tables[NAMES[0], "S2"]) if not f.startswith(tuple(args.drop))]
     sizes = {n: len(Split.load(SPLITS / f"{n}.npz").truth) for n in NAMES}
-    report = {"features": feats, "mix_s1": MIX_S1, "docweight": args.docweight, "drop": args.drop}
+    report = {"features": feats, "mix_s1": MIX_S1, "docweight": args.docweight, "drop": args.drop, "analogs": args.analogs}
     for train, test in (NAMES, NAMES[::-1]):
         tr = training_frame(tables, train, target)
         ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],

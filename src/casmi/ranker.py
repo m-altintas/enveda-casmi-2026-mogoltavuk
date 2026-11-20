@@ -12,29 +12,32 @@ import pandas as pd
 
 BASE = ("cos", "lsid", "lpmid", "pop", "tani", "emb")
 SPECTRAL_MODEL = ("tani", "emb")  # scores from the spectrum model; absent when it was not run
+ANALOG = ("ana_max", "ana_w", "ana_cos")  # analog support (casmi.analogs); absent when not computed
 FEATURES = (
     "cos", "has_lib", "lsid", "lpmid", "pop", "tani", "emb",
     "cos_gap", "pop_gap", "tani_gap", "emb_gap", "cos_rank", "pop_rank", "tani_rank", "emb_rank",
     "n_cands", "n_lib", "max_cos",
     "abs_mass_err", "np_coconut", "np_lotus", "np_npatlas",
+    "ana_max", "ana_w", "ana_cos", "ana_max_gap", "ana_w_gap", "ana_w_rank",
 )
 
 
 def select_features(t: pd.DataFrame) -> list[str]:
-    """FEATURES without the spectrum-model scores that `t` does not have (all NaN)."""
+    """FEATURES without the spectrum-model and analog scores that `t` does not have (all NaN)."""
     missing = {c for c in SPECTRAL_MODEL if c not in t or t[c].isna().all()}
-    return [f for f in FEATURES if f.split("_")[0] not in missing]
+    no_analogs = all(c not in t or t[c].isna().all() for c in ANALOG)
+    return [f for f in FEATURES if f.split("_")[0] not in missing and not (no_analogs and f.startswith("ana_"))]
 
 
 def add_features(t: pd.DataFrame) -> pd.DataFrame:
     """Return a copy of candidate table `t` with FEATURES; rows of a molecule stay together."""
     t = t.copy()
-    for col in SPECTRAL_MODEL:
+    for col in SPECTRAL_MODEL + ANALOG:
         if col not in t:
             t[col] = np.nan
     t["has_lib"] = t["cos"].notna().astype(np.float32)
     g = t.groupby("molecule_id", sort=False)
-    for col in ("cos", "pop", "tani", "emb"):
+    for col in ("cos", "pop", "tani", "emb", "ana_max", "ana_w"):
         filled = t[col].fillna(-1.0)
         t[f"{col}_gap"] = filled - filled.groupby(t["molecule_id"]).transform("max")
         t[f"{col}_rank"] = filled.groupby(t["molecule_id"]).rank(ascending=False, method="average")

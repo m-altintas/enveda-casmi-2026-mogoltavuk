@@ -61,3 +61,15 @@ def test_select_features_drops_missing_spectral_scores():
     feats = select_features(t)
     assert "tani_rank" in feats and "emb" not in feats and "emb_gap" not in feats
     assert set(feats) <= set(FEATURES)
+
+
+def test_select_features_keeps_analog_features_only_when_present():
+    from casmi.ranker import select_features
+
+    base = {"molecule_id": ["a", "a"], "cos": [0.5, None], "pop": [1.0, 2.0], "lsid": [1.0, 2.0], "lpmid": [0.0, 1.0]}
+    without = select_features(add_features(pd.DataFrame(base)))
+    assert not any(f.startswith("ana_") for f in without)
+    t = add_features(pd.DataFrame({**base, "ana_max": [0.4, 0.9], "ana_w": [0.2, 0.5], "ana_cos": [0.7, 0.7]}))
+    feats = select_features(t)
+    assert {"ana_max", "ana_w", "ana_cos", "ana_w_rank"} <= set(feats)
+    assert t.loc[1, "ana_w_rank"] == 1.0 and t.loc[0, "ana_max_gap"] < 0

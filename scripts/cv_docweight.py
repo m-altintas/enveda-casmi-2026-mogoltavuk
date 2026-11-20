@@ -44,11 +44,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", default="fpmlp_v1")
     ap.add_argument("--rounds", type=int, default=300)
+    ap.add_argument("--analogs", action="store_true", help="join the analog-support features")
     ap.add_argument("--tag", default="", help="suffix for the output files")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     target = np.load(ROOT / "data" / "interim" / "doc_target.npz")
-    tables = {(n, s): load(n, s, args.model) for n in (HOLD, NP) for s in ("S1", "S2")}
+    tables = {(n, s): load(n, s, args.model, args.analogs) for n in (HOLD, NP) for s in ("S1", "S2")}
     feats = select_features(tables[NP, "S2"])
     ids = np.array(sorted(Split.load(ROOT / "data" / "splits" / f"{HOLD}.npz").truth))
     folds = fold_of(pd.Series(ids))
