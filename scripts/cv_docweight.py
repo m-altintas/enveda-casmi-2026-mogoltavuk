@@ -46,6 +46,7 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=300)
     ap.add_argument("--analogs", action="store_true", help="join the analog-support features")
     ap.add_argument("--tag", default="", help="suffix for the output files")
+    ap.add_argument("--taus", type=float, nargs="+", default=[2.0, 0.9], help="library gate thresholds")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     target = np.load(ROOT / "data" / "interim" / "doc_target.npz")
@@ -71,7 +72,7 @@ def main() -> None:
                 t = tables[HOLD, s][tables[HOLD, s]["molecule_id"].isin(test_ids)].reset_index(drop=True)
                 base = booster.predict(t[feats])
                 ans = t[t["hit"]].groupby("molecule_id")[["lsid", "lpmid"]].first().dropna()
-                for tau in (2.0, 0.9):
+                for tau in args.taus:
                     r = rr(t, library_gate(t, base, tau), test_ids)
                     row = dict(train_weighted=weighted, fold=k, gate=tau, scenario=s, mrr=float(r.mean()))
                     if s == "S2":
