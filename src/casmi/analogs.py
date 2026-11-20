@@ -14,6 +14,8 @@ import numpy as np
 import pandas as pd
 from scipy import sparse
 
+from casmi.peaks import binned_matrix
+
 WEIGHT_POWER = 4  # analog weight = cosine ** WEIGHT_POWER
 
 
@@ -70,3 +72,56 @@ def analog_scores(cand_bits: np.ndarray, analog_bits: np.ndarray, analog_cos: np
     w = np.asarray(analog_cos, dtype=np.float32) ** WEIGHT_POWER
     weighted = tani @ w / max(float(w.sum()), 1e-9)
     return tani.max(1).astype(np.float32), weighted.astype(np.float32)
+
+
+def search(q_mz: np.ndarray, q_int: np.ndarray, ref_mz: np.ndarray, ref_int: np.ndarray, k: int,
+           ref_chunk: int = 100_000, q_chunk: int = 1_000):
+    """Top-k reference positions and cosines for each query spectrum (top-k peak arrays)."""
+    q = binned_matrix(np.asarray(q_mz), np.asarray(q_int, dtype=np.float32))
+    best_idx, best_cos = empty_top(q.shape[0], k)
+    for s in range(0, len(ref_mz), ref_chunk):
+        ref = binned_matrix(np.asarray(ref_mz[s:s + ref_chunk]), np.asarray(ref_int[s:s + ref_chunk], dtype=np.float32))
+        for a in range(0, q.shape[0], q_chunk):
+            idx, cos = top_analogs(q[a:a + q_chunk], ref, k, chunk=ref_chunk, offset=s)
+            best_idx[a:a + q_chunk], best_cos[a:a + q_chunk] = merge_top(
+                best_idx[a:a + q_chunk], best_cos[a:a + q_chunk], idx, cos, k)
+    return best_idx, best_cos
+
+
+def analog_table(q_mol, q_mode, q_mz, q_int, ref_key, ref_mode, ref_mz, ref_int, k: int, n: int) -> pd.DataFrame:
+    """Per molecule, its n best analog structures over all its spectra, searched within each
+    ionization mode (molecule_id, key, cos). Reference rows must have a structure key."""
+    q_mol, q_mode, ref_key, ref_mode = map(np.asarray, (q_mol, q_mode, ref_key, ref_mode))
+    frames = []
+    for m in np.unique(q_mode):
+        qs, rs = np.flatnonzero(q_mode == m), np.flatnonzero(ref_mode == m)
+        if len(rs) == 0:
+            continue
+        idx, cos = search(q_mz[qs], q_int[qs], ref_mz[rs], ref_int[rs], k)
+        frames.append(molecule_analogs(q_mol[qs], idx, cos, ref_key[rs], n))
+    if not frames:
+        return pd.DataFrame({"molecule_id": [], "key": [], "cos": []})
+    ana = pd.concat(frames).groupby(["molecule_id", "key"], as_index=False)["cos"].max()
+    ana = ana.sort_values(["molecule_id", "cos"], ascending=[True, False], kind="stable")
+    return ana.groupby("molecule_id", sort=False).head(n).reset_index(drop=True)
+
+
+def candidate_features(mol: np.ndarray, cand_packed: np.ndarray, ana: pd.DataFrame,
+                       analog_packed: dict, n_bits: int) -> pd.DataFrame:
+    """ana_max, ana_w (per candidate) and ana_cos (per molecule) for candidate rows in `mol`
+    order; `analog_packed` maps an analog key to its packed fingerprint (unknown keys skipped)."""
+    mol = np.asarray(mol)
+    out = {c: np.full(len(mol), np.nan, dtype=np.float32) for c in ("ana_max", "ana_w", "ana_cos")}
+    by_mol = {m: g for m, g in ana.groupby("molecule_id", sort=False)}
+    for m, idx in pd.Series(np.arange(len(mol))).groupby(mol, sort=False).indices.items():
+        g = by_mol.get(m)
+        if g is None:
+            continue
+        g = g[g["key"].isin(analog_packed.keys())]
+        if g.empty:
+            continue
+        abits = np.unpackbits(np.stack([analog_packed[key] for key in g["key"]]), axis=1)[:, :n_bits]
+        cbits = np.unpackbits(cand_packed[idx], axis=1)[:, :n_bits]
+        out["ana_max"][idx], out["ana_w"][idx] = analog_scores(cbits, abits, g["cos"].to_numpy())
+        out["ana_cos"][idx] = float(g["cos"].max())
+    return pd.DataFrame(out)

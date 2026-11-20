@@ -51,3 +51,26 @@ def test_analog_scores_max_and_weighted_tanimoto():
 def test_analog_scores_without_analogs_are_nan():
     tmax, tw = analog_scores(np.ones((2, 4), dtype=np.uint8), np.zeros((0, 4), dtype=np.uint8), np.zeros(0))
     assert np.isnan(tmax).all() and np.isnan(tw).all()
+
+
+def test_analog_table_searches_within_mode_and_keeps_best_structures():
+    from casmi.analogs import analog_table
+
+    mz = np.array([[100.0, 200.0], [100.0, 200.0], [100.0, 300.0], [100.0, 200.0]], dtype=np.float32)
+    inten = np.ones_like(mz)
+    ana = analog_table(np.array(["m"]), np.array(["pos"]), mz[:1], inten[:1],
+                       np.array(["a", "b", "c"]), np.array(["pos", "pos", "neg"]), mz[1:], inten[1:], k=5, n=5)
+    assert set(ana["key"]) == {"a", "b"}
+    assert ana.iloc[0]["key"] == "a" and np.isclose(ana.iloc[0]["cos"], 1.0)
+
+
+def test_candidate_features_match_analog_scores_and_skip_unknown_molecules():
+    from casmi.analogs import candidate_features
+
+    cand = np.packbits(np.array([[1, 1, 0, 0], [0, 0, 1, 1], [1, 0, 0, 0]], dtype=np.uint8), axis=1)
+    ana = __import__("pandas").DataFrame({"molecule_id": ["m", "m"], "key": ["x", "zz"], "cos": [0.8, 0.9]})
+    fps = {"x": np.packbits(np.array([1, 1, 0, 0], dtype=np.uint8))}
+    out = candidate_features(np.array(["m", "m", "q"]), cand, ana, fps, n_bits=4)
+    assert np.isclose(out["ana_max"][0], 1.0) and np.isclose(out["ana_max"][1], 0.0)
+    assert np.isclose(out["ana_cos"][0], 0.8)
+    assert out.iloc[2].isna().all()
