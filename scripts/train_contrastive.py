@@ -32,6 +32,7 @@ from casmi.splits import KEY  # noqa: E402
 
 log = logging.getLogger(__name__)
 MODELS = ROOT / "models"
+EVAL_CHUNK = 256
 
 
 def decoy_pool(meta: pd.DataFrame, fp_row: pd.Series, train_keys: np.ndarray):
@@ -167,8 +168,8 @@ def evaluate(model, senc, inputs, decoys, fps, va: np.ndarray, k: int) -> dict:
     senc.eval()
     gen_state = torch.random.get_rng_state()
     top_emb, top_tani, tani_all, n_dec = [], [], [], []
-    for s in range(0, len(va), 2048):
-        x, tgt = inputs(va[s:s + 2048])
+    for s in range(0, len(va), EVAL_CHUNK):  # (chunk, k+1, 2048) float bits must fit a 4 GB GPU
+        x, tgt = inputs(va[s:s + EVAL_CHUNK])
         logits, z = model(x)
         dec_rows, valid = decoys(tgt, k)
         cand = torch.cat([tgt[:, None], dec_rows], 1)
