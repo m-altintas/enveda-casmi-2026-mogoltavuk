@@ -49,3 +49,15 @@ def test_subsample_adds_random_tail_rows():
     s = subsample(t, top=5, n_random=10)
     assert 10 <= len(s) <= 16 and s["hit"].any()  # random rows may overlap the top-5 and the answer
     assert (s["pop_rank"] > 5).sum() >= 5
+
+
+def test_select_features_drops_missing_spectral_scores():
+    import pandas as pd
+
+    from casmi.ranker import FEATURES, add_features, select_features
+
+    t = add_features(pd.DataFrame({"molecule_id": ["a", "a"], "cos": [0.5, None], "pop": [1.0, 2.0],
+                                   "lsid": [1.0, 2.0], "lpmid": [0.0, 1.0], "tani": [0.2, 0.3]}))
+    feats = select_features(t)
+    assert "tani_rank" in feats and "emb" not in feats and "emb_gap" not in feats
+    assert set(feats) <= set(FEATURES)

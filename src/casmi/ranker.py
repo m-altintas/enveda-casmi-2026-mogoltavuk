@@ -10,23 +10,31 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-BASE = ("cos", "lsid", "lpmid", "pop", "tani")
+BASE = ("cos", "lsid", "lpmid", "pop", "tani", "emb")
+SPECTRAL_MODEL = ("tani", "emb")  # scores from the spectrum model; absent when it was not run
 FEATURES = (
-    "cos", "has_lib", "lsid", "lpmid", "pop", "tani",
-    "cos_gap", "pop_gap", "tani_gap", "cos_rank", "pop_rank", "tani_rank",
+    "cos", "has_lib", "lsid", "lpmid", "pop", "tani", "emb",
+    "cos_gap", "pop_gap", "tani_gap", "emb_gap", "cos_rank", "pop_rank", "tani_rank", "emb_rank",
     "n_cands", "n_lib", "max_cos",
     "abs_mass_err", "np_coconut", "np_lotus", "np_npatlas",
 )
 
 
+def select_features(t: pd.DataFrame) -> list[str]:
+    """FEATURES without the spectrum-model scores that `t` does not have (all NaN)."""
+    missing = {c for c in SPECTRAL_MODEL if c not in t or t[c].isna().all()}
+    return [f for f in FEATURES if f.split("_")[0] not in missing]
+
+
 def add_features(t: pd.DataFrame) -> pd.DataFrame:
     """Return a copy of candidate table `t` with FEATURES; rows of a molecule stay together."""
     t = t.copy()
-    if "tani" not in t:
-        t["tani"] = np.nan
+    for col in SPECTRAL_MODEL:
+        if col not in t:
+            t[col] = np.nan
     t["has_lib"] = t["cos"].notna().astype(np.float32)
     g = t.groupby("molecule_id", sort=False)
-    for col in ("cos", "pop", "tani"):
+    for col in ("cos", "pop", "tani", "emb"):
         filled = t[col].fillna(-1.0)
         t[f"{col}_gap"] = filled - filled.groupby(t["molecule_id"]).transform("max")
         t[f"{col}_rank"] = filled.groupby(t["molecule_id"]).rank(ascending=False, method="average")

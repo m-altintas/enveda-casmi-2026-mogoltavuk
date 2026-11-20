@@ -20,7 +20,7 @@ import pandas as pd
 from casmi.data import ROOT
 from casmi.docweight import doc_weights
 from casmi.fusion import expected_ranks, mrr_from_ranks
-from casmi.ranker import FEATURES, add_features, subsample
+from casmi.ranker import SPECTRAL_MODEL, add_features, select_features, subsample
 from casmi.splits import Split
 
 log = logging.getLogger(__name__)
@@ -39,8 +39,9 @@ PARAMS = dict(
 def load(name: str, scenario: str, model: str | None) -> pd.DataFrame:
     t = pd.read_parquet(RESULTS / f"table_{name}_{scenario}.parquet")
     if model:
-        fp = pd.read_parquet(RESULTS / f"cands_{model}_{name}.parquet", columns=["molecule", "ik14", "tani"])
-        t = t.drop(columns="tani", errors="ignore").merge(
+        fp = pd.read_parquet(RESULTS / f"cands_{model}_{name}.parquet")
+        fp = fp[["molecule", "ik14"] + [c for c in SPECTRAL_MODEL if c in fp]]
+        t = t.drop(columns=list(SPECTRAL_MODEL), errors="ignore").merge(
             fp.rename(columns={"molecule": "molecule_id"}), on=["molecule_id", "ik14"], how="left"
         )
     t = t.sort_values("molecule_id", kind="stable").reset_index(drop=True)
@@ -74,10 +75,10 @@ def main() -> None:
                     help="weight S2 molecules to the class-2 documentation profile (data/interim/doc_target.npz)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    feats = [f for f in FEATURES if args.model or not f.startswith("tani")]
     target = np.load(ROOT / "data" / "interim" / "doc_target.npz") if args.docweight else None
 
     tables = {(n, s): load(n, s, args.model) for n in NAMES for s in ("S1", "S2")}
+    feats = select_features(tables[NAMES[0], "S2"])
     sizes = {n: len(Split.load(SPLITS / f"{n}.npz").truth) for n in NAMES}
     report = {"features": feats, "mix_s1": MIX_S1, "docweight": args.docweight}
     for train, test in (NAMES, NAMES[::-1]):

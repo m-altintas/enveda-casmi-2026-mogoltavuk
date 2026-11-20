@@ -23,7 +23,7 @@ from train_ranker import PARAMS, load, training_frame  # noqa: E402
 from casmi.data import ROOT  # noqa: E402
 from casmi.docweight import doc_weights  # noqa: E402
 from casmi.fusion import expected_ranks, library_gate  # noqa: E402
-from casmi.ranker import FEATURES  # noqa: E402
+from casmi.ranker import select_features  # noqa: E402
 from casmi.scoring import MAX_RANK  # noqa: E402
 from casmi.splits import Split  # noqa: E402
 
@@ -44,11 +44,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", default="fpmlp_v1")
     ap.add_argument("--rounds", type=int, default=300)
+    ap.add_argument("--tag", default="", help="suffix for the output files")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     target = np.load(ROOT / "data" / "interim" / "doc_target.npz")
-    feats = [f for f in FEATURES if args.model or not f.startswith("tani")]
     tables = {(n, s): load(n, s, args.model) for n in (HOLD, NP) for s in ("S1", "S2")}
+    feats = select_features(tables[NP, "S2"])
     ids = np.array(sorted(Split.load(ROOT / "data" / "splits" / f"{HOLD}.npz").truth))
     folds = fold_of(pd.Series(ids))
     rows, per_mol = [], []
@@ -80,9 +81,9 @@ def main() -> None:
                     rows.append(row)
             log.info("weighted=%s fold %d done", weighted, k)
     df = pd.DataFrame(rows)
-    df.to_csv(ROOT / "results" / "cv_docweight.csv", index=False)
+    df.to_csv(ROOT / "results" / f"cv_docweight{args.tag}.csv", index=False)
     pm = pd.concat(per_mol)
-    pm.to_csv(ROOT / "results" / "cv_docweight_molecules.csv")
+    pm.to_csv(ROOT / "results" / f"cv_docweight{args.tag}_molecules.csv")
     pm = pm[(pm["gate"] == 2.0) & ~pm["train_weighted"]]
     band = pd.cut(pm["lsid"], [0, 1.5, 2.5, 3.5, 5, np.inf], include_lowest=True)
     print(pm.groupby([band, pm["lpmid"] > 0], observed=True)["rr"].agg(["mean", "size"]).round(3).to_string())
