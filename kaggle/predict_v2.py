@@ -51,8 +51,9 @@ from casmi.submission import fill_by_mass, to_frame  # noqa: E402
 log = logging.getLogger("predict")
 
 
-# Best library match goes to rank 1 when its cosine reaches this (results/gate_fp.csv); >1 disables.
-GATE_TAU = float(os.environ.get("CASMI_GATE_TAU", "0.9"))
+# Best library match goes to rank 1 when its cosine reaches this; >1 disables. Off by default:
+# with analog features the ranker alone beat the gate in CV (mix 0.618 vs 0.585).
+GATE_TAU = float(os.environ.get("CASMI_GATE_TAU", "2.0"))
 # Ranker file in the code dataset; probes ship extra rankers next to the default one.
 RANKER_FILE = os.environ.get("CASMI_RANKER", "ranker.txt")
 ANALOG_K, ANALOG_N = 20, 10  # analog spectra per query spectrum, analog structures per molecule
