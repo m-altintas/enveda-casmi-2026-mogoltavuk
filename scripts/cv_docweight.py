@@ -46,6 +46,8 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=300)
     ap.add_argument("--analogs", action="store_true", help="join the analog-support features")
     ap.add_argument("--tag", default="", help="suffix for the output files")
+    ap.add_argument("--leaves", type=int, default=PARAMS["num_leaves"], help="LightGBM num_leaves")
+    ap.add_argument("--unweighted-only", action="store_true", help="skip the documentation-weighted runs")
     ap.add_argument("--taus", type=float, nargs="+", default=[2.0, 0.9], help="library gate thresholds")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -55,7 +57,8 @@ def main() -> None:
     ids = np.array(sorted(Split.load(ROOT / "data" / "splits" / f"{HOLD}.npz").truth))
     folds = fold_of(pd.Series(ids))
     rows, per_mol = [], []
-    for weighted in (False, True):
+    params = {**PARAMS, "num_leaves": args.leaves}
+    for weighted in ((False,) if args.unweighted_only else (False, True)):
         tg = target if weighted else None
         for k in (0, 1):
             test_ids = ids[folds == k]
@@ -67,7 +70,7 @@ def main() -> None:
             tr = tr.assign(group=tr["src"] + "/" + tr["group"]).sort_values("group", kind="stable")
             ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],
                              group=tr.groupby("group", sort=False).size().to_numpy())
-            booster = lgb.train(PARAMS, ds, num_boost_round=args.rounds)
+            booster = lgb.train(params, ds, num_boost_round=args.rounds)
             for s in ("S1", "S2"):
                 t = tables[HOLD, s][tables[HOLD, s]["molecule_id"].isin(test_ids)].reset_index(drop=True)
                 base = booster.predict(t[feats])
