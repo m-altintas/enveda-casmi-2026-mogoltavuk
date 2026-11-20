@@ -52,6 +52,8 @@ log = logging.getLogger("predict")
 
 # Best library match goes to rank 1 when its cosine reaches this (results/gate_fp.csv); >1 disables.
 GATE_TAU = float(os.environ.get("CASMI_GATE_TAU", "0.9"))
+# Ranker file in the code dataset; probes ship extra rankers next to the default one.
+RANKER_FILE = os.environ.get("CASMI_RANKER", "ranker.txt")
 
 
 def ensure_rdkit() -> None:
@@ -148,10 +150,11 @@ def main() -> None:
     if (CODE / "fpmodel.pt").exists():
         t = t.assign(**spectral_scores(t, test, q_mz, q_int))
     t = add_features(t)
-    booster = lgb.Booster(model_file=str(CODE / "ranker.txt"))
+    booster = lgb.Booster(model_file=str(CODE / RANKER_FILE))
+    log.info("ranker %s: %d features", RANKER_FILE, booster.num_feature())
     for col in ("tani", "emb"):
         if col in booster.feature_name() and t[col].isna().all():
-            raise RuntimeError(f"ranker.txt expects {col} scores but fpmodel.pt does not provide them")
+            raise RuntimeError(f"{RANKER_FILE} expects {col} scores but fpmodel.pt does not provide them")
     t["score"] = library_gate(t, booster.predict(t[booster.feature_name()]), GATE_TAU)
     log.info("library gate tau %.2f: %d molecules gated", GATE_TAU, t.loc[t["score"] > 1e5, "molecule_id"].nunique())
     t = t.sort_values(["molecule_id", "score"], ascending=[True, False], kind="stable")
