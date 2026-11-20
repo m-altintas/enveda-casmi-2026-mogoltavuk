@@ -42,6 +42,7 @@ from casmi.chem import in_any_window, neutral_mass  # noqa: E402
 from casmi.fusion import library_gate  # noqa: E402
 from casmi.library_search import LibrarySearch  # noqa: E402
 from casmi.peak_io import iter_top_k, read_top_k  # noqa: E402
+from casmi.peaks import TOP_K  # noqa: E402
 from casmi.pubchem import CandidateDB  # noqa: E402
 from casmi.ranker import add_features  # noqa: E402
 from casmi.scoring import MAX_RANK  # noqa: E402
@@ -54,6 +55,7 @@ log = logging.getLogger("predict")
 GATE_TAU = float(os.environ.get("CASMI_GATE_TAU", "0.9"))
 # Ranker file in the code dataset; probes ship extra rankers next to the default one.
 RANKER_FILE = os.environ.get("CASMI_RANKER", "ranker.txt")
+ANALOG_K, ANALOG_N = 20, 10  # analog spectra per query spectrum, analog structures per molecule
 
 
 def ensure_rdkit() -> None:
@@ -69,14 +71,14 @@ def ensure_rdkit() -> None:
         import rdkit  # noqa: F401  (fail here, not deep inside a worker)
 
 
-def spectral_scores(t: pd.DataFrame, test: pd.DataFrame, q_mz: np.ndarray, q_int: np.ndarray) -> dict:
+def spectral_scores(t: pd.DataFrame, packed: np.ndarray, test: pd.DataFrame, q_mz: np.ndarray, q_int: np.ndarray) -> dict:
     """Per-candidate spectral-model scores: `tani` (continuous Tanimoto to the molecule's predicted
     fingerprint) and, for a dual-head checkpoint, `emb` (spectrum . structure embedding)."""
     import torch
 
     ensure_rdkit()
     from casmi.contrastive import embed_structures, load_dual, molecule_outputs
-    from casmi.fingerprints import N_BITS, morgan_packed, tanimoto_to_probs
+    from casmi.fingerprints import N_BITS, tanimoto_to_probs
     from casmi.fpmodel import adduct_index, featurize, load_model, molecule_probs
 
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -94,7 +96,6 @@ def spectral_scores(t: pd.DataFrame, test: pd.DataFrame, q_mz: np.ndarray, q_int
         probs, embs = pd.DataFrame(p, index=mols), pd.DataFrame(e, index=mols)
     else:
         probs, embs = molecule_probs(load_model(path, dev), ids, q_mz, q_int, prec, adducts, mass, dev), None
-    packed = morgan_packed(t["smiles"].fillna("").tolist(), n_jobs=os.cpu_count() or 1)
     out = {"tani": np.zeros(len(t), dtype=np.float32)}
     if dual:
         out["emb"] = np.zeros(len(t), dtype=np.float32)
@@ -105,6 +106,34 @@ def spectral_scores(t: pd.DataFrame, test: pd.DataFrame, q_mz: np.ndarray, q_int
             out["emb"][idx] = embed_structures(senc, bits, dev) @ embs.loc[mol].to_numpy(np.float32)
     log.info("spectral scores (%s) for %d candidates", ", ".join(out), len(t))
     return out
+
+
+def analog_features(t: pd.DataFrame, packed: np.ndarray, structures: pd.DataFrame, test: pd.DataFrame,
+                    q_mz: np.ndarray, q_int: np.ndarray) -> pd.DataFrame:
+    """Analog support (casmi.analogs): each molecule's closest train spectra at any mass, and each
+    candidate's Tanimoto to those analog structures. Same settings as scripts/build_analog_features.py."""
+    from casmi.analogs import analog_table, candidate_features
+    from casmi.fingerprints import N_BITS, morgan_packed
+
+    train = pd.read_parquet(COMP / "train.parquet", columns=["normalized_smiles", "ionization_mode"])
+    train = train.join(structures["ik14c"], on="normalized_smiles")
+    keep = train["ik14c"].notna().to_numpy()
+    slot = np.cumsum(keep) - 1
+    ref_mz = np.zeros((int(keep.sum()), TOP_K), dtype=np.float32)
+    ref_int = np.zeros_like(ref_mz)
+    for i, (mz, inten) in enumerate(iter_top_k(COMP / "train.parquet")):
+        if keep[i]:
+            ref_mz[slot[i]], ref_int[slot[i]] = mz, inten
+    ref = train[keep]
+    log.info("analog reference: %d spectra", len(ref))
+    ana = analog_table(test["molecule_id"].to_numpy(), test["ionization_mode"].astype(str).to_numpy(), q_mz, q_int,
+                       ref["ik14c"].to_numpy(), ref["ionization_mode"].astype(str).to_numpy(), ref_mz, ref_int,
+                       k=ANALOG_K, n=ANALOG_N)
+    smiles = ref[ref["ik14c"].isin(set(ana["key"]))].groupby("ik14c")["normalized_smiles"].min()
+    fps = dict(zip(smiles.index, morgan_packed(smiles.tolist())))
+    log.info("analogs: %d molecules, %d structures, median best cos %.3f", ana["molecule_id"].nunique(), len(fps),
+             ana.groupby("molecule_id")["cos"].max().median() if len(ana) else float("nan"))
+    return candidate_features(t["molecule_id"].to_numpy(), packed, ana, fps, N_BITS)
 
 
 def library_scores(structures: pd.DataFrame, queries: pd.DataFrame):
@@ -147,14 +176,25 @@ def main() -> None:
     t = merge_tables(pc, lib, raw_key)
     t["smiles"] = t["pc_smiles"].fillna(t["lib_smiles"])  # PubChem SMILES first, as in CV fingerprints
     t = t.dropna(subset=["smiles"]).reset_index(drop=True)
-    if (CODE / "fpmodel.pt").exists():
-        t = t.assign(**spectral_scores(t, test, q_mz, q_int))
-    t = add_features(t)
     booster = lgb.Booster(model_file=str(CODE / RANKER_FILE))
     log.info("ranker %s: %d features", RANKER_FILE, booster.num_feature())
-    for col in ("tani", "emb"):
+    use_fp = (CODE / "fpmodel.pt").exists()
+    use_analogs = any(f.startswith("ana_") for f in booster.feature_name())
+    if use_fp or use_analogs:
+        ensure_rdkit()
+        from casmi.fingerprints import morgan_packed
+
+        packed = morgan_packed(t["smiles"].fillna("").tolist(), n_jobs=os.cpu_count() or 1)
+        if use_fp:
+            t = t.assign(**spectral_scores(t, packed, test, q_mz, q_int))
+        if use_analogs:
+            t = t.assign(**analog_features(t, packed, structures, test, q_mz, q_int))
+    t = add_features(t)
+    for col in ("tani", "emb", "ana_max"):
         if col in booster.feature_name() and t[col].isna().all():
             raise RuntimeError(f"{RANKER_FILE} expects {col} scores but fpmodel.pt does not provide them")
+    if os.environ.get("CASMI_DUMP"):  # local debugging: the full feature table
+        t.drop(columns=["pc_smiles", "lib_smiles", "smiles"], errors="ignore").to_parquet(os.environ["CASMI_DUMP"])
     t["score"] = library_gate(t, booster.predict(t[booster.feature_name()]), GATE_TAU)
     log.info("library gate tau %.2f: %d molecules gated", GATE_TAU, t.loc[t["score"] > 1e5, "molecule_id"].nunique())
     t = t.sort_values(["molecule_id", "score"], ascending=[True, False], kind="stable")
