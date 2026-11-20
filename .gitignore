@@ -8,3 +8,5 @@ __pycache__/
 build/
 models/
 logs_*.txt
+results/*.parquet
+results/*.npy
