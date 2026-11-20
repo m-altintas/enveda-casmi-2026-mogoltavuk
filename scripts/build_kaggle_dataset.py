@@ -16,8 +16,8 @@ from casmi.data import CANONICAL_KEYS, RAW_DIR, ROOT, STRUCTURE_MASS
 
 OUT = ROOT / "build" / "kaggle_dataset"
 SLUG = "maltintas/casmi-mogoltavuk-code"
-RANKER = "fp"  # models/ranker_<RANKER>_all.txt
-FP_MODEL = "fpmlp_v1"  # models/<FP_MODEL>.pt, shipped as fpmodel.pt (None to skip)
+RANKER = "dual"  # models/ranker_<RANKER>_all.txt
+FP_MODEL = "fpdual_v1"  # models/<FP_MODEL>.pt, shipped as fpmodel.pt (None to skip)
 
 
 def main() -> None:
