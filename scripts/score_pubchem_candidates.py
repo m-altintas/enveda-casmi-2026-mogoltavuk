@@ -61,6 +61,8 @@ def main() -> None:
     p.add_argument("--model", default="fpmlp_v1")
     p.add_argument("--ppm", type=float, default=10.0)
     p.add_argument("--cap", type=int, default=5000)
+    p.add_argument("--splits", nargs="+", default=["np_examples", "holdout_2000_s0"])
+    p.add_argument("--out-tag", default=None, help="file tag (default: model name)")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -70,7 +72,7 @@ def main() -> None:
     meta = load_train_meta()
     db = CandidateDB.open(PRIOR_DIR)
     jobs = max(1, (os.cpu_count() or 2) - 2)
-    for name in ("np_examples", "holdout_2000_s0"):
+    for name in args.splits:
         start = time.time()
         split = Split.load(SPLITS / f"{name}.npz")
         pred = predict(model, meta, split.query_rows, dev)
@@ -91,7 +93,7 @@ def main() -> None:
             if i % 200 == 0:
                 log.info("%s %d/%d %.0fs", name, i, len(pred), time.time() - start)
         out = pd.concat(frames, ignore_index=True)
-        out.to_parquet(RESULTS / f"cands_{args.model}_{name}.parquet")
+        out.to_parquet(RESULTS / f"cands_{args.out_tag or args.model}_{name}.parquet")
         log.info("%s done: %d candidates, %.0fs", name, len(out), time.time() - start)
 
 
