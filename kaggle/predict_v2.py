@@ -3,7 +3,8 @@
 Runs offline. Inputs: the competition data, the public dataset
 dmitriigluzdov/casmi26-pubchem-popularity-prior (PubChem tier) and our private code dataset
 (`src/casmi`, `structures.parquet`, `ranker.txt`, optional `fpmodel.pt`). With `fpmodel.pt`
-present, candidates also get the fingerprint-model score; RDKit is then installed offline from
+present, candidates also get the fingerprint-model score (and the embedding score for a
+dual-head checkpoint); RDKit is then installed offline from
 the metric's wheel dataset (metric/rdkit-2026-3-3-wheel) when the image lacks it. Locally, set CASMI_COMP_DIR, CASMI_CODE_DIR,
 CASMI_PUBCHEM_DIR and CASMI_OUT.
 """
@@ -66,27 +67,42 @@ def ensure_rdkit() -> None:
         import rdkit  # noqa: F401  (fail here, not deep inside a worker)
 
 
-def fingerprint_scores(t: pd.DataFrame, test: pd.DataFrame, q_mz: np.ndarray, q_int: np.ndarray) -> np.ndarray:
-    """Continuous Tanimoto between each candidate and its molecule's predicted fingerprint."""
+def spectral_scores(t: pd.DataFrame, test: pd.DataFrame, q_mz: np.ndarray, q_int: np.ndarray) -> dict:
+    """Per-candidate spectral-model scores: `tani` (continuous Tanimoto to the molecule's predicted
+    fingerprint) and, for a dual-head checkpoint, `emb` (spectrum . structure embedding)."""
     import torch
 
     ensure_rdkit()
+    from casmi.contrastive import embed_structures, load_dual, molecule_outputs
     from casmi.fingerprints import N_BITS, morgan_packed, tanimoto_to_probs
-    from casmi.fpmodel import load_model, molecule_probs
+    from casmi.fpmodel import adduct_index, featurize, load_model, molecule_probs
 
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = load_model(CODE / "fpmodel.pt", dev)
+    path = CODE / "fpmodel.pt"
+    dual = "struct_state" in torch.load(path, map_location="cpu")
     adducts = test["adduct"].astype(str).to_numpy()
     prec = test["precursor_mz"].to_numpy(np.float64)
     mass = np.array([neutral_mass(p, a) for p, a in zip(prec, adducts)])
-    probs = molecule_probs(model, test["molecule_id"].to_numpy(), q_mz, q_int, prec, adducts, mass, dev)
+    ids = test["molecule_id"].to_numpy()
+    if dual:
+        model, senc = load_dual(path, dev)
+        arrays = (q_mz, q_int, prec.astype(np.float32), adduct_index(adducts), mass.astype(np.float32))
+        x = featurize(*(torch.from_numpy(np.ascontiguousarray(a)).to(dev) for a in arrays))
+        mols, p, e = molecule_outputs(model, ids, x)
+        probs, embs = pd.DataFrame(p, index=mols), pd.DataFrame(e, index=mols)
+    else:
+        probs, embs = molecule_probs(load_model(path, dev), ids, q_mz, q_int, prec, adducts, mass, dev), None
     packed = morgan_packed(t["smiles"].fillna("").tolist(), n_jobs=os.cpu_count() or 1)
-    tani = np.zeros(len(t), dtype=np.float32)
+    out = {"tani": np.zeros(len(t), dtype=np.float32)}
+    if dual:
+        out["emb"] = np.zeros(len(t), dtype=np.float32)
     for mol, idx in t.groupby("molecule_id", sort=False).indices.items():
         bits = np.unpackbits(packed[idx], axis=1)[:, :N_BITS]
-        tani[idx] = tanimoto_to_probs(probs.loc[mol].to_numpy(np.float32), bits)
-    log.info("fingerprint scores for %d candidates", len(t))
-    return tani
+        out["tani"][idx] = tanimoto_to_probs(probs.loc[mol].to_numpy(np.float32), bits)
+        if dual:
+            out["emb"][idx] = embed_structures(senc, bits, dev) @ embs.loc[mol].to_numpy(np.float32)
+    log.info("spectral scores (%s) for %d candidates", ", ".join(out), len(t))
+    return out
 
 
 def library_scores(structures: pd.DataFrame, queries: pd.DataFrame):
@@ -130,11 +146,12 @@ def main() -> None:
     t["smiles"] = t["pc_smiles"].fillna(t["lib_smiles"])  # PubChem SMILES first, as in CV fingerprints
     t = t.dropna(subset=["smiles"]).reset_index(drop=True)
     if (CODE / "fpmodel.pt").exists():
-        t["tani"] = fingerprint_scores(t, test, q_mz, q_int)
+        t = t.assign(**spectral_scores(t, test, q_mz, q_int))
     t = add_features(t)
     booster = lgb.Booster(model_file=str(CODE / "ranker.txt"))
-    if "tani" in booster.feature_name() and t["tani"].isna().all():
-        raise RuntimeError("ranker.txt expects fingerprint scores but fpmodel.pt is missing")
+    for col in ("tani", "emb"):
+        if col in booster.feature_name() and t[col].isna().all():
+            raise RuntimeError(f"ranker.txt expects {col} scores but fpmodel.pt does not provide them")
     t["score"] = library_gate(t, booster.predict(t[booster.feature_name()]), GATE_TAU)
     log.info("library gate tau %.2f: %d molecules gated", GATE_TAU, t.loc[t["score"] > 1e5, "molecule_id"].nunique())
     t = t.sort_values(["molecule_id", "score"], ascending=[True, False], kind="stable")
