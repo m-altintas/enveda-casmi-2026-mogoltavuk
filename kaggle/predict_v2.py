@@ -38,6 +38,7 @@ import lightgbm as lgb  # noqa: E402
 
 from casmi.candidates import PPM, merge_tables, pubchem_table  # noqa: E402
 from casmi.chem import in_any_window, neutral_mass  # noqa: E402
+from casmi.fusion import library_gate  # noqa: E402
 from casmi.library_search import LibrarySearch  # noqa: E402
 from casmi.peak_io import iter_top_k, read_top_k  # noqa: E402
 from casmi.pubchem import CandidateDB  # noqa: E402
@@ -46,6 +47,10 @@ from casmi.scoring import MAX_RANK  # noqa: E402
 from casmi.submission import fill_by_mass, to_frame  # noqa: E402
 
 log = logging.getLogger("predict")
+
+
+# Best library match goes to rank 1 when its cosine reaches this (results/gate_fp.csv); >1 disables.
+GATE_TAU = float(os.environ.get("CASMI_GATE_TAU", "0.9"))
 
 
 def ensure_rdkit() -> None:
@@ -130,7 +135,8 @@ def main() -> None:
     booster = lgb.Booster(model_file=str(CODE / "ranker.txt"))
     if "tani" in booster.feature_name() and t["tani"].isna().all():
         raise RuntimeError("ranker.txt expects fingerprint scores but fpmodel.pt is missing")
-    t["score"] = booster.predict(t[booster.feature_name()])
+    t["score"] = library_gate(t, booster.predict(t[booster.feature_name()]), GATE_TAU)
+    log.info("library gate tau %.2f: %d molecules gated", GATE_TAU, t.loc[t["score"] > 1e5, "molecule_id"].nunique())
     t = t.sort_values(["molecule_id", "score"], ascending=[True, False], kind="stable")
     ids = sorted(test["molecule_id"].unique())
     ranked = {m: [] for m in ids}  # molecules without any candidate still get filled below
