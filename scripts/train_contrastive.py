@@ -65,6 +65,7 @@ def main() -> None:
     p.add_argument("--val-decoys", type=int, default=99)
     p.add_argument("--max-hours", type=float, default=2.5)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--save-every", action="store_true", help="also keep models/<name>_e<epoch>.pt for each epoch")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     torch.manual_seed(args.seed)
@@ -150,11 +151,13 @@ def main() -> None:
                "minutes": round((time.time() - start) / 60, 1)}
         history.append(rec)
         log.info(json.dumps(rec))
+        ckpt = {"state": model.state_dict(), "struct_state": senc.state_dict(), "hidden": args.hidden, "dim": args.dim}
+        MODELS.mkdir(exist_ok=True)
+        if args.save_every:
+            torch.save(ckpt, MODELS / f"{args.name}_e{epoch}.pt")
         if rec["val_top1_emb"] > best:
             best = rec["val_top1_emb"]
-            MODELS.mkdir(exist_ok=True)
-            torch.save({"state": model.state_dict(), "struct_state": senc.state_dict(), "hidden": args.hidden,
-                        "dim": args.dim}, MODELS / f"{args.name}.pt")
+            torch.save(ckpt, MODELS / f"{args.name}.pt")
         if (time.time() - start) / 3600 > args.max_hours:
             log.info("time budget reached")
             break
