@@ -1,0 +1,52 @@
+import numpy as np
+import pytest
+
+from casmi.chem import PROTON
+from casmi.fragments import H_MASS, explained, fragment_masses, ion_masses, spectrum_score
+
+pytest.importorskip("rdkit")
+
+
+def test_ethanol_fragments_cover_whole_molecule_and_pieces():
+    masses = fragment_masses("CCO")
+    ch3, ch2oh, ch3ch2, oh = 15.023475, 31.018390, 29.039125, 17.002740
+    whole = 46.041865
+    for m in (ch3, ch2oh, ch3ch2, oh, whole):
+        assert np.isclose(masses, m, atol=1e-4).any(), m
+
+
+def test_ring_needs_two_cuts():
+    one = fragment_masses("C1CCCCC1", max_cuts=1)
+    two = fragment_masses("C1CCCCC1", max_cuts=2)
+    assert len(one) == 1  # a single ring bond removal does not disconnect cyclohexane
+    assert len(two) > 1
+
+
+def test_bad_smiles_returns_none():
+    assert fragment_masses("not a smiles") is None
+
+
+def test_ion_masses_positive_and_negative():
+    ions_pos = ion_masses(np.array([100.0]), positive=True, h_shift=1)
+    assert np.allclose(ions_pos, 100.0 + PROTON + np.array([-H_MASS, 0, H_MASS]))
+    ions_neg = ion_masses(np.array([100.0]), positive=False, h_shift=0)
+    assert np.allclose(ions_neg, [100.0 - PROTON])
+
+
+def test_explained_respects_tolerance():
+    ions = np.array([100.0, 200.0])
+    mask = explained(np.array([100.001, 150.0, 200.01]), ions)
+    assert mask.tolist() == [True, False, False]
+
+
+def test_spectrum_score_excludes_precursor_region():
+    ions = np.array([50.0])
+    mz = np.array([50.0, 70.0, 199.5])
+    it = np.array([1.0, 1.0, 1.0])
+    share, frac = spectrum_score(mz, it, precursor_mz=200.0, ions=ions)
+    assert share == pytest.approx(0.5) and frac == pytest.approx(0.5)
+
+
+def test_spectrum_score_nan_without_fragment_peaks():
+    share, frac = spectrum_score(np.array([199.9]), np.array([1.0]), 200.0, np.array([50.0]))
+    assert np.isnan(share) and np.isnan(frac)
