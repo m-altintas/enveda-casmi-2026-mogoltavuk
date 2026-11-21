@@ -139,3 +139,58 @@ def depth_weighted_score(mz: np.ndarray, intensity: np.ndarray, precursor_mz: fl
         hit = explained(mz, ions, ppm) & (credit == 0)
         credit[hit] = 1.0 / d
     return float((w * credit).sum() / w.sum())
+
+
+# Second-stage rerank (CV: scripts/eval_fragment_rerank.py; holdout fold-picked weights 0.2-0.3).
+FRAG_TOP = 50
+FRAG_WEIGHT = 0.3
+FRAG_DEPTHS = (1, 2)
+Spectrum = tuple  # (mz, intensity, precursor m/z, positive mode)
+
+
+def structure_fragw(masses_by_depth: dict[int, np.ndarray | None], spectra: list[Spectrum],
+                    ppm: float = PPM_TOL, h_shift: int = H_SHIFT) -> float:
+    """Depth-weighted explained intensity share averaged over a molecule's spectra (NaN if none)."""
+    depths = sorted(masses_by_depth)
+    if not spectra or any(masses_by_depth[d] is None for d in depths):
+        return float("nan")
+    ions = {(d, pos): ion_masses(masses_by_depth[d], pos, h_shift) for d in depths for pos in (True, False)}
+    w = np.array([depth_weighted_score(m, i, p, [ions[d, pos] for d in depths], ppm) for m, i, p, pos in spectra])
+    return float(np.nanmean(w)) if np.isfinite(w).any() else float("nan")
+
+
+def smiles_fragw(job: tuple[str, list[Spectrum]]) -> float:
+    """structure_fragw for one SMILES (picklable entry point for a process pool)."""
+    smiles, spectra = job
+    return structure_fragw({d: fragment_masses(smiles, d) for d in FRAG_DEPTHS}, spectra)
+
+
+def top_mask(molecule_id: np.ndarray, score: np.ndarray, top: int = FRAG_TOP) -> np.ndarray:
+    """Rows among the `top` highest scores of their molecule (ties broken by row order)."""
+    import pandas as pd
+
+    s = pd.Series(np.asarray(score, dtype=np.float64))
+    return (s.groupby(np.asarray(molecule_id)).rank(ascending=False, method="first") <= top).to_numpy()
+
+
+def rerank(molecule_id: np.ndarray, score: np.ndarray, fragw: np.ndarray,
+           weight: float = FRAG_WEIGHT, top: int = FRAG_TOP) -> np.ndarray:
+    """New scores: each molecule's top rows reordered by z(score) + weight * z(fragw), above the rest.
+
+    z-scores are taken within the molecule's top rows; a missing fragw counts as the mean (z = 0).
+    Rows outside the top keep their score and order below the reranked block.
+    """
+    import pandas as pd
+
+    score = np.asarray(score, dtype=np.float64)
+    mask = top_mask(molecule_id, score, top)
+    d = pd.DataFrame({"m": np.asarray(molecule_id)[mask], "s": score[mask], "f": np.asarray(fragw, np.float64)[mask]})
+
+    def z(col: str) -> pd.Series:
+        g = d.groupby("m")[col]
+        return ((d[col] - g.transform("mean")) / g.transform("std").replace(0, np.nan)).fillna(0.0)
+
+    new = (z("s") + weight * z("f")).to_numpy()
+    out = score.copy()
+    out[mask] = score.max() + 1e3 + new
+    return out

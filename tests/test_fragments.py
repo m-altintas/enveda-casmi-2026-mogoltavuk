@@ -59,3 +59,23 @@ def test_depth_weighted_score_credits_shallow_fragments_more():
     it = np.array([1.0, 1.0])
     ions = [np.array([50.0]), np.array([50.0, 70.0])]
     assert depth_weighted_score(mz, it, 200.0, ions) == pytest.approx((1.0 + 0.5) / 2)
+
+
+def test_rerank_reorders_only_the_top_block():
+    from casmi.fragments import rerank
+
+    mol = np.array(["a"] * 4)
+    score = np.array([3.0, 2.0, 1.0, 0.0])
+    fragw = np.array([0.0, 1.0, np.nan, 5.0])
+    out = rerank(mol, score, fragw, weight=10.0, top=2)
+    assert out[1] > out[0]  # fragment evidence lifts row 1 above row 0
+    assert min(out[:2]) > max(out[2:])  # row 3 is outside the top block despite its fragw
+    assert out[3] == 0.0 and out[2] == 1.0
+
+
+def test_structure_fragw_matches_depth_weighted_mean():
+    from casmi.fragments import structure_fragw
+
+    masses = {1: np.array([50.0 - PROTON]), 2: np.array([50.0 - PROTON, 70.0 - PROTON])}
+    spec = (np.array([50.0, 70.0]), np.array([1.0, 1.0]), 200.0, True)
+    assert structure_fragw(masses, [spec], h_shift=0) == pytest.approx(0.75)
