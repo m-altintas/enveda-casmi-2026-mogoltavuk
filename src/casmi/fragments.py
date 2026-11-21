@@ -35,12 +35,17 @@ def fragment_masses(smiles: str, max_cuts: int = MAX_CUTS) -> np.ndarray | None:
 
     None when RDKit cannot parse the SMILES or the structure is too large.
     """
+    return fragment_masses_by_depth(smiles, (max_cuts,))[max_cuts]
+
+
+def fragment_masses_by_depth(smiles: str, depths: tuple[int, ...]) -> dict[int, np.ndarray | None]:
+    """fragment_masses for several cut depths from one enumeration (depth d = all masks from <= d cuts)."""
     from rdkit import Chem, RDLogger
 
     RDLogger.DisableLog("rdApp.*")
     mol = Chem.MolFromSmiles(smiles) if isinstance(smiles, str) else None
     if mol is None or mol.GetNumAtoms() > MAX_ATOMS or mol.GetNumAtoms() == 0:
-        return None
+        return {d: None for d in depths}
     n = mol.GetNumAtoms()
     table = Chem.GetPeriodicTable()
     atom_mass = np.array([table.GetMostCommonIsotopeMass(a.GetAtomicNum()) + a.GetTotalNumHs() * H_MASS
@@ -51,14 +56,17 @@ def fragment_masses(smiles: str, max_cuts: int = MAX_CUTS) -> np.ndarray | None:
         adj[i].append((j, k))
         adj[j].append((i, k))
     nb = len(bonds)
-    if nb > MAX_BONDS_DEEP:
-        max_cuts = min(max_cuts, 2)
-    masks: set[int] = set()
-    for r in range(max_cuts + 1):
+    limit = {d: (min(d, 2) if nb > MAX_BONDS_DEEP else d) for d in depths}
+    first_depth: dict[int, int] = {}  # mask -> fewest cuts that produce it
+    for r in range(max(limit.values()) + 1):
         for cuts in combinations(range(nb), r):
-            masks.update(_components(n, adj, set(cuts)))
-    weights = np.array([_mask_mass(m, atom_mass) for m in masks])
-    return np.unique(np.round(weights, 6))
+            for m in _components(n, adj, set(cuts)):
+                first_depth.setdefault(m, r)
+    out = {}
+    for d in depths:
+        masks = [m for m, r in first_depth.items() if r <= limit[d]]
+        out[d] = np.unique(np.round(np.array([_mask_mass(m, atom_mass) for m in masks]), 6))
+    return out
 
 
 def _components(n: int, adj: list, removed: set[int]) -> list[int]:
@@ -162,7 +170,10 @@ def structure_fragw(masses_by_depth: dict[int, np.ndarray | None], spectra: list
 def smiles_fragw(job: tuple[str, list[Spectrum]]) -> float:
     """structure_fragw for one SMILES (picklable entry point for a process pool)."""
     smiles, spectra = job
-    return structure_fragw({d: fragment_masses(smiles, d) for d in FRAG_DEPTHS}, spectra)
+    try:
+        return structure_fragw(fragment_masses_by_depth(smiles, FRAG_DEPTHS), spectra)
+    except Exception:  # noqa: BLE001 - one odd structure must not stop inference; NaN counts as z = 0
+        return float("nan")
 
 
 def top_mask(molecule_id: np.ndarray, score: np.ndarray, top: int = FRAG_TOP) -> np.ndarray:

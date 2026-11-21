@@ -79,3 +79,36 @@ def test_structure_fragw_matches_depth_weighted_mean():
     masses = {1: np.array([50.0 - PROTON]), 2: np.array([50.0 - PROTON, 70.0 - PROTON])}
     spec = (np.array([50.0, 70.0]), np.array([1.0, 1.0]), 200.0, True)
     assert structure_fragw(masses, [spec], h_shift=0) == pytest.approx(0.75)
+
+
+@pytest.mark.parametrize("smiles", ["CCO", "C1CCCCC1O", "OC1C(O)C(OC2=CC(O)=CC=C2)OC(CO)C1O",
+                                    "CN(CC1=C(C=CC=N1)C(=O)O)CC2(CC2)C3=CC=C(C=C3)Br"])
+def test_single_pass_depths_match_separate_enumerations(smiles):
+    from itertools import combinations
+
+    from rdkit import Chem
+
+    from casmi.fragments import _components, _mask_mass, fragment_masses_by_depth
+
+    mol = Chem.MolFromSmiles(smiles)
+    table = Chem.GetPeriodicTable()
+    atom_mass = np.array([table.GetMostCommonIsotopeMass(a.GetAtomicNum()) + a.GetTotalNumHs() * H_MASS
+                          for a in mol.GetAtoms()])
+    bonds = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx()) for b in mol.GetBonds()]
+    adj = [[] for _ in range(mol.GetNumAtoms())]
+    for k, (i, j) in enumerate(bonds):
+        adj[i].append((j, k))
+        adj[j].append((i, k))
+    got = fragment_masses_by_depth(smiles, (1, 2, 3))
+    for d in (1, 2, 3):
+        masks = {m for r in range(d + 1) for c in combinations(range(len(bonds)), r)
+                 for m in _components(mol.GetNumAtoms(), adj, set(c))}
+        want = np.unique(np.round([_mask_mass(m, atom_mass) for m in masks], 6))
+        assert np.array_equal(got[d], want)
+
+
+def test_smiles_fragw_never_raises():
+    from casmi.fragments import smiles_fragw
+
+    assert np.isnan(smiles_fragw(("not a smiles", [])))
+    assert np.isnan(smiles_fragw((None, [(np.array([1.0]), np.array([1.0]), 2.0, True)])))

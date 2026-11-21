@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from build_candidate_fps import structure_ids  # noqa: E402
 
 from casmi.data import CANONICAL_KEYS, PEAKS_INT, PEAKS_MZ, ROOT, load_train_meta  # noqa: E402
-from casmi.fragments import depth_weighted_score, fragment_masses, ion_masses, spectrum_score  # noqa: E402
+from casmi.fragments import fragment_masses_by_depth, ion_masses, spectrum_score, structure_fragw  # noqa: E402
 from casmi.pubchem import CandidateDB  # noqa: E402
 from casmi.splits import KEY, Split  # noqa: E402
 
@@ -37,7 +37,7 @@ PRIOR_DIR = ROOT / "data" / "external" / "pubchem_prior"
 
 def _fragment(job: tuple[str, tuple[int, ...]]) -> dict[int, np.ndarray | None]:
     smiles, depths = job
-    return {d: fragment_masses(smiles, d) for d in depths}
+    return fragment_masses_by_depth(smiles, depths)
 
 
 def candidate_smiles(ids: np.ndarray) -> list[str | None]:
@@ -75,9 +75,7 @@ def score_pair(masses: dict[int, np.ndarray | None], spectra: list, ppm: float, 
         scores = np.array([spectrum_score(m, i, p, ions[d, pos], ppm) for m, i, p, pos in spectra])
         if np.isfinite(scores).any():
             row[f"frag{d}_int"], row[f"frag{d}_cnt"] = np.nanmean(scores, axis=0)
-    w = np.array([depth_weighted_score(m, i, p, [ions[d, pos] for d in depths], ppm) for m, i, p, pos in spectra])
-    if np.isfinite(w).any():
-        row["fragw"] = float(np.nanmean(w))
+    row["fragw"] = structure_fragw(masses, spectra, ppm, h_shift)  # same code path as inference
     return row
 
 
