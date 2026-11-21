@@ -38,7 +38,7 @@ sys.path.insert(0, str(CODE / "src"))
 
 import lightgbm as lgb  # noqa: E402
 
-from casmi.candidates import PPM, merge_tables, pubchem_table  # noqa: E402
+from casmi.candidates import CAP, PPM, merge_tables, pubchem_table  # noqa: E402
 from casmi.chem import in_any_window, neutral_mass  # noqa: E402
 from casmi.fusion import library_gate  # noqa: E402
 from casmi.library_search import LibrarySearch  # noqa: E402
@@ -60,6 +60,10 @@ RANKER_FILE = os.environ.get("CASMI_RANKER", "ranker.txt")
 # Second stage: rerank each molecule's top candidates by fragment evidence (casmi.fragments); 0 disables.
 USE_FRAGMENTS = os.environ.get("CASMI_FRAGMENTS", "1") != "0"
 FRAG_BUDGET_S = int(os.environ.get("CASMI_FRAG_BUDGET_S", "5400"))  # notebook limit is 9 h; the rest takes ~15 min
+# Best-documented PubChem structures kept per molecule window (probes widen it for low-documented answers).
+PUBCHEM_CAP = int(os.environ.get("CASMI_CAP", str(CAP)))
+# Diagnostic probe: rank by PubChem documentation alone (no spectrum evidence, no fragment stage).
+POP_ONLY = os.environ.get("CASMI_POP_ONLY", "0") == "1"
 ANALOG_K, ANALOG_N = 20, 10  # analog spectra per query spectrum, analog structures per molecule
 
 
@@ -206,7 +210,8 @@ def main() -> None:
     masses = queries.groupby("molecule_id")["mass"].median()
 
     lib, q_mz, q_int = library_scores(structures, queries)
-    pc = pubchem_table(CandidateDB.open(PUBCHEM), masses.dropna(), with_smiles=True)
+    pc = pubchem_table(CandidateDB.open(PUBCHEM), masses.dropna(), cap=PUBCHEM_CAP, with_smiles=True)
+    log.info("pubchem cap %d: %d candidate rows", PUBCHEM_CAP, len(pc))
     raw_key = structures.dropna(subset=["ik14c"]).drop_duplicates("ik14c").set_index("ik14c")["inchikey14"]
     t = merge_tables(pc, lib, raw_key)
     t["smiles"] = t["pc_smiles"].fillna(t["lib_smiles"])  # PubChem SMILES first, as in CV fingerprints
@@ -231,7 +236,10 @@ def main() -> None:
     if os.environ.get("CASMI_DUMP"):  # local debugging: the full feature table
         t.drop(columns=["pc_smiles", "lib_smiles", "smiles"], errors="ignore").to_parquet(os.environ["CASMI_DUMP"])
     score = booster.predict(t[booster.feature_name()])
-    if USE_FRAGMENTS:
+    if POP_ONLY:
+        score = t["pop"].fillna(-1.0).to_numpy(np.float64)
+        log.info("POP_ONLY: ranking by documentation alone")
+    elif USE_FRAGMENTS:
         try:
             score = fragment_stage(t, score, test, q_mz, q_int)
         except Exception:  # noqa: BLE001 - fall back to the ranker order rather than lose the submission
