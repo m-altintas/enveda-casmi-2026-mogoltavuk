@@ -29,6 +29,7 @@ from casmi.splits import Split  # noqa: E402
 
 log = logging.getLogger(__name__)
 HOLD, NP = "holdout_2000_s0", "np_examples"
+OOF_TOP = 50  # candidates per molecule kept in the --dump output
 
 
 def fold_of(ids: pd.Series) -> np.ndarray:
@@ -46,6 +47,10 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=300)
     ap.add_argument("--analogs", action="store_true", help="join the analog-support features")
     ap.add_argument("--tag", default="", help="suffix for the output files")
+    ap.add_argument("--leaves", type=int, default=PARAMS["num_leaves"], help="LightGBM num_leaves")
+    ap.add_argument("--unweighted-only", action="store_true", help="skip the documentation-weighted runs")
+    ap.add_argument("--dump", action="store_true",
+                    help="write the top OOF_TOP out-of-fold ranker scores (unweighted) to results/oof<tag>_<scenario>.parquet")
     ap.add_argument("--taus", type=float, nargs="+", default=[2.0, 0.9], help="library gate thresholds")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -54,8 +59,9 @@ def main() -> None:
     feats = select_features(tables[NP, "S2"])
     ids = np.array(sorted(Split.load(ROOT / "data" / "splits" / f"{HOLD}.npz").truth))
     folds = fold_of(pd.Series(ids))
-    rows, per_mol = [], []
-    for weighted in (False, True):
+    rows, per_mol, oof = [], [], []
+    params = {**PARAMS, "num_leaves": args.leaves}
+    for weighted in ((False,) if args.unweighted_only else (False, True)):
         tg = target if weighted else None
         for k in (0, 1):
             test_ids = ids[folds == k]
@@ -67,10 +73,14 @@ def main() -> None:
             tr = tr.assign(group=tr["src"] + "/" + tr["group"]).sort_values("group", kind="stable")
             ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],
                              group=tr.groupby("group", sort=False).size().to_numpy())
-            booster = lgb.train(PARAMS, ds, num_boost_round=args.rounds)
+            booster = lgb.train(params, ds, num_boost_round=args.rounds)
             for s in ("S1", "S2"):
                 t = tables[HOLD, s][tables[HOLD, s]["molecule_id"].isin(test_ids)].reset_index(drop=True)
                 base = booster.predict(t[feats])
+                if args.dump and not weighted:
+                    d = t[["molecule_id", "ik14", "part", "row", "lib_key", "lib_smiles", "hit"]].assign(score=base)
+                    top = d.groupby("molecule_id")["score"].rank(ascending=False, method="first") <= OOF_TOP
+                    oof.append(d[top].assign(scenario=s))
                 ans = t[t["hit"]].groupby("molecule_id")[["lsid", "lpmid"]].first().dropna()
                 for tau in args.taus:
                     r = rr(t, library_gate(t, base, tau), test_ids)
@@ -82,6 +92,10 @@ def main() -> None:
                         per_mol.append(ans.assign(rr=r.reindex(ans.index), train_weighted=weighted, gate=tau))
                     rows.append(row)
             log.info("weighted=%s fold %d done", weighted, k)
+    if oof:
+        oof = pd.concat(oof, ignore_index=True)
+        for s, g in oof.groupby("scenario"):
+            g.drop(columns="scenario").to_parquet(ROOT / "results" / f"oof{args.tag}_{s}.parquet", index=False)
     df = pd.DataFrame(rows)
     df.to_csv(ROOT / "results" / f"cv_docweight{args.tag}.csv", index=False)
     pm = pd.concat(per_mol)

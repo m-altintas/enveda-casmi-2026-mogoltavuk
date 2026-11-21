@@ -14,6 +14,7 @@ import logging
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -56,6 +57,9 @@ log = logging.getLogger("predict")
 GATE_TAU = float(os.environ.get("CASMI_GATE_TAU", "2.0"))
 # Ranker file in the code dataset; probes ship extra rankers next to the default one.
 RANKER_FILE = os.environ.get("CASMI_RANKER", "ranker.txt")
+# Second stage: rerank each molecule's top candidates by fragment evidence (casmi.fragments); 0 disables.
+USE_FRAGMENTS = os.environ.get("CASMI_FRAGMENTS", "1") != "0"
+FRAG_BUDGET_S = int(os.environ.get("CASMI_FRAG_BUDGET_S", "5400"))  # notebook limit is 9 h; the rest takes ~15 min
 ANALOG_K, ANALOG_N = 20, 10  # analog spectra per query spectrum, analog structures per molecule
 
 
@@ -157,6 +161,36 @@ def library_scores(structures: pd.DataFrame, queries: pd.DataFrame):
     return LibrarySearch(ref, ref_mz, ref_int, ppm=PPM).score_table(queries, q_mz, q_int), q_mz, q_int
 
 
+def fragment_stage(t: pd.DataFrame, score: np.ndarray, test: pd.DataFrame, q_mz: np.ndarray,
+                   q_int: np.ndarray) -> np.ndarray:
+    """Rerank each molecule's top candidates with the depth-weighted fragment score."""
+    from multiprocessing import Pool
+
+    ensure_rdkit()
+    from casmi.fragments import rerank, smiles_fragw, top_mask
+
+    start = time.time()
+    spectra: dict[str, list] = {}
+    for i, (mol, prec, mode) in enumerate(zip(test["molecule_id"], test["precursor_mz"], test["ionization_mode"].astype(str))):
+        spectra.setdefault(mol, []).append((q_mz[i], q_int[i], float(prec), mode.lower().startswith("pos")))
+    mask = top_mask(t["molecule_id"].to_numpy(), score)
+    rows = t.loc[mask, ["molecule_id", "smiles"]]
+    jobs = [(s, spectra.get(m, [])) for m, s in zip(rows["molecule_id"], rows["smiles"])]
+    vals = np.full(len(jobs), np.nan)
+    with Pool(len(os.sched_getaffinity(0))) as pool:
+        for k, v in enumerate(pool.imap(smiles_fragw, jobs, chunksize=32)):
+            vals[k] = v
+            if time.time() - start > FRAG_BUDGET_S:  # the rest stays NaN (z = 0): ranker order
+                log.warning("fragment stage hit its %ds budget after %d of %d candidates", FRAG_BUDGET_S, k + 1, len(jobs))
+                pool.terminate()
+                break
+    fragw = np.full(len(t), np.nan)
+    fragw[mask] = vals
+    log.info("fragment stage: %d candidates scored, %d missing (%.0fs)", int(mask.sum()),
+             int(np.isnan(fragw[mask]).sum()), time.time() - start)
+    return rerank(t["molecule_id"].to_numpy(), score, fragw)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     structures = pd.read_parquet(CODE / "structures.parquet").set_index("normalized_smiles")
@@ -196,7 +230,13 @@ def main() -> None:
             raise RuntimeError(f"{RANKER_FILE} expects {col} scores but fpmodel.pt does not provide them")
     if os.environ.get("CASMI_DUMP"):  # local debugging: the full feature table
         t.drop(columns=["pc_smiles", "lib_smiles", "smiles"], errors="ignore").to_parquet(os.environ["CASMI_DUMP"])
-    t["score"] = library_gate(t, booster.predict(t[booster.feature_name()]), GATE_TAU)
+    score = booster.predict(t[booster.feature_name()])
+    if USE_FRAGMENTS:
+        try:
+            score = fragment_stage(t, score, test, q_mz, q_int)
+        except Exception:  # noqa: BLE001 - fall back to the ranker order rather than lose the submission
+            log.exception("fragment stage failed; keeping the ranker scores")
+    t["score"] = library_gate(t, score, GATE_TAU)
     log.info("library gate tau %.2f: %d molecules gated", GATE_TAU, t.loc[t["score"] > 1e5, "molecule_id"].nunique())
     t = t.sort_values(["molecule_id", "score"], ascending=[True, False], kind="stable")
     ids = sorted(test["molecule_id"].unique())
