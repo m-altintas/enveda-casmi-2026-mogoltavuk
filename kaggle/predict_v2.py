@@ -62,6 +62,8 @@ USE_FRAGMENTS = os.environ.get("CASMI_FRAGMENTS", "1") != "0"
 FRAG_BUDGET_S = int(os.environ.get("CASMI_FRAG_BUDGET_S", "5400"))  # notebook limit is 9 h; the rest takes ~15 min
 # Best-documented PubChem structures kept per molecule window (probes widen it for low-documented answers).
 PUBCHEM_CAP = int(os.environ.get("CASMI_CAP", str(CAP)))
+# Diagnostic probe: rank by PubChem documentation alone (no spectrum evidence, no fragment stage).
+POP_ONLY = os.environ.get("CASMI_POP_ONLY", "0") == "1"
 ANALOG_K, ANALOG_N = 20, 10  # analog spectra per query spectrum, analog structures per molecule
 
 
@@ -234,7 +236,10 @@ def main() -> None:
     if os.environ.get("CASMI_DUMP"):  # local debugging: the full feature table
         t.drop(columns=["pc_smiles", "lib_smiles", "smiles"], errors="ignore").to_parquet(os.environ["CASMI_DUMP"])
     score = booster.predict(t[booster.feature_name()])
-    if USE_FRAGMENTS:
+    if POP_ONLY:
+        score = t["pop"].fillna(-1.0).to_numpy(np.float64)
+        log.info("POP_ONLY: ranking by documentation alone")
+    elif USE_FRAGMENTS:
         try:
             score = fragment_stage(t, score, test, q_mz, q_int)
         except Exception:  # noqa: BLE001 - fall back to the ranker order rather than lose the submission
