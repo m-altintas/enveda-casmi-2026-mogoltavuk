@@ -88,6 +88,11 @@ near ceiling in S2, so a neutral result there is expected; the CV gain sits in t
 low-documentation holdout answers. The 0.884 → 0.938 gate effect on this out-of-sample set
 agrees with the gate-off leaderboard probe.
 
+**Leaderboard:** gate off with the fragment rerank scored **0.317** (gate off alone: 0.302;
+probe kernel v2, submission 58654767). On Kaggle the stage scored 20,000 candidates in 64 s with
+none missing. With about 124 public molecules, +0.015 is roughly two answers moving to rank 1;
+the direction agrees with CV. Merged into `main`; tag `sub/2026-11-21-fragment-rerank`.
+
 ## Limits
 
 - Adducts other than [M+H]+ / [M−H]− are scored with the protonated/deprotonated carrier; sodium
