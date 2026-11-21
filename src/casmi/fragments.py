@@ -97,23 +97,45 @@ def ion_masses(neutral: np.ndarray, positive: bool, h_shift: int = H_SHIFT) -> n
     return np.sort((neutral[:, None] + carrier + shifts[None, :]).ravel())
 
 
-def explained(peak_mz: np.ndarray, ions: np.ndarray) -> np.ndarray:
+def explained(peak_mz: np.ndarray, ions: np.ndarray, ppm: float = PPM_TOL) -> np.ndarray:
     """Boolean mask: which peaks lie within tolerance of some ion m/z (ions sorted)."""
     if len(ions) == 0 or len(peak_mz) == 0:
         return np.zeros(len(peak_mz), dtype=bool)
-    tol = np.maximum(peak_mz * PPM_TOL * 1e-6, ABS_TOL)
+    tol = np.maximum(peak_mz * ppm * 1e-6, ABS_TOL)
     pos = np.searchsorted(ions, peak_mz)
     left = np.abs(peak_mz - ions[np.clip(pos - 1, 0, len(ions) - 1)])
     right = np.abs(ions[np.clip(pos, 0, len(ions) - 1)] - peak_mz)
     return np.minimum(left, right) <= tol
 
 
-def spectrum_score(mz: np.ndarray, intensity: np.ndarray, precursor_mz: float,
-                   ions: np.ndarray) -> tuple[float, float]:
-    """(intensity share, peak share) of fragment peaks explained; NaN when no fragment peaks."""
+def fragment_peaks(mz: np.ndarray, intensity: np.ndarray, precursor_mz: float) -> tuple[np.ndarray, np.ndarray]:
+    """Fragment peaks (precursor region removed) and their sqrt-intensity weights."""
     keep = (intensity > 0) & (mz < precursor_mz - PRECURSOR_GAP)
-    mz, w = mz[keep].astype(np.float64), np.sqrt(intensity[keep].astype(np.float64))
+    return mz[keep].astype(np.float64), np.sqrt(intensity[keep].astype(np.float64))
+
+
+def spectrum_score(mz: np.ndarray, intensity: np.ndarray, precursor_mz: float,
+                   ions: np.ndarray, ppm: float = PPM_TOL) -> tuple[float, float]:
+    """(intensity share, peak share) of fragment peaks explained; NaN when no fragment peaks."""
+    mz, w = fragment_peaks(mz, intensity, precursor_mz)
     if len(mz) == 0:
         return float("nan"), float("nan")
-    hit = explained(mz, ions)
+    hit = explained(mz, ions, ppm)
     return float(w[hit].sum() / w.sum()), float(hit.mean())
+
+
+def depth_weighted_score(mz: np.ndarray, intensity: np.ndarray, precursor_mz: float,
+                         ions_by_depth: list[np.ndarray], ppm: float = PPM_TOL) -> float:
+    """Explained intensity share where a peak first explained at cut depth d counts 1/d.
+
+    Fragments that need fewer bond cuts are more plausible, as in MetFrag's bond-energy penalty.
+    ions_by_depth[d - 1] holds the ions reachable with at most d cuts.
+    """
+    mz, w = fragment_peaks(mz, intensity, precursor_mz)
+    if len(mz) == 0:
+        return float("nan")
+    credit = np.zeros(len(mz))
+    for d, ions in enumerate(ions_by_depth, start=1):
+        hit = explained(mz, ions, ppm) & (credit == 0)
+        credit[hit] = 1.0 / d
+    return float((w * credit).sum() / w.sum())

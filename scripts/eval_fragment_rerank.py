@@ -80,9 +80,10 @@ def bootstrap(d: np.ndarray, n: int = 2000, seed: int = 0) -> tuple[float, float
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--tag", default="_oof")
+    ap.add_argument("--frag-tag", default="", help="suffix of the frag<tag><frag-tag>.parquet to evaluate")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    frag = pd.read_parquet(RESULTS / f"frag{args.tag}.parquet")
+    frag = pd.read_parquet(RESULTS / f"frag{args.tag}{args.frag_tag}.parquet")
     frag_cols = [c for c in frag.columns if c.startswith("frag")]
     ids = np.array(sorted(Split.load(ROOT / "data" / "splits" / f"{HOLD}.npz").truth))
     folds = fold_of(pd.Series(ids))
@@ -104,7 +105,7 @@ def main() -> None:
             rows.append(dict(feature=c, variant=v, S1=s1.mean(), S2=s2.mean(), mix=mix.mean(),
                              d_mix=d.mean(), lo=lo, hi=hi))
     df = pd.DataFrame(rows)
-    df.to_csv(RESULTS / f"frag_rerank{args.tag}.csv", index=False)
+    df.to_csv(RESULTS / f"frag_rerank{args.tag}{args.frag_tag}.csv", index=False)
     print(df.round(4).to_string(index=False))
 
 

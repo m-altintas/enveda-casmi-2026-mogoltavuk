@@ -10,3 +10,4 @@ models/
 logs_*.txt
 results/*.parquet
 results/*.npy
+results/*.pkl

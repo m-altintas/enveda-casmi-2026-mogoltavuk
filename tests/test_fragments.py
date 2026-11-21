@@ -50,3 +50,12 @@ def test_spectrum_score_excludes_precursor_region():
 def test_spectrum_score_nan_without_fragment_peaks():
     share, frac = spectrum_score(np.array([199.9]), np.array([1.0]), 200.0, np.array([50.0]))
     assert np.isnan(share) and np.isnan(frac)
+
+
+def test_depth_weighted_score_credits_shallow_fragments_more():
+    from casmi.fragments import depth_weighted_score
+
+    mz = np.array([50.0, 70.0])
+    it = np.array([1.0, 1.0])
+    ions = [np.array([50.0]), np.array([50.0, 70.0])]
+    assert depth_weighted_score(mz, it, 200.0, ions) == pytest.approx((1.0 + 0.5) / 2)
