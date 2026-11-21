@@ -1,0 +1,130 @@
+"""Test-like validation for spectrum models: rank of the answer among real PubChem candidates.
+
+The isomer validation inside train_contrastive.py (random held-out training structures against
+same-mass training structures) rewards learning the large synthetic libraries and did not predict
+pipeline gains (docs/reports/2026-11-22-peak-transformer.md). This module scores a model the way
+the pipeline uses it: per CV molecule, the mean spectrum outputs over its query spectra against
+every candidate of its S2 candidate table, by embedding (`emb`) and by predicted-fingerprint
+Tanimoto (`tani`). The metric is the MRR of the answer over molecules whose answer is among the
+candidates (ties count half).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+import numpy as np
+import torch
+
+from casmi.fingerprints import N_BITS
+
+
+@dataclass(frozen=True)
+class CandidateSet:
+    """One CV split: query rows, and per molecule a block of packed candidate fingerprints."""
+
+    name: str
+    query_rows: np.ndarray  # train rows of the query spectra, sorted
+    query_mol: np.ndarray  # molecule id of each query row
+    mols: np.ndarray  # molecule ids with an answer among the candidates, sorted
+    offsets: np.ndarray  # (len(mols) + 1,) block boundaries into `packed`
+    packed: np.ndarray  # (n_cand, N_BITS / 8) uint8
+    answer: np.ndarray  # (len(mols),) index of the answer inside its block
+
+
+def answer_rank(scores: np.ndarray, answer: int) -> float:
+    """1-based rank of scores[answer]; tied candidates share the mean rank."""
+    s = scores[answer]
+    return 1.0 + float(np.sum(scores > s)) + 0.5 * float(np.sum(scores == s) - 1)
+
+
+def load_candidate_set(name: str, results, splits_dir, max_mols: int | None = None, seed: int = 0) -> CandidateSet:
+    """Build a CandidateSet from results/table_<name>_S2.parquet and results/candfp_<name>*.npy."""
+    import pandas as pd
+
+    from casmi.splits import KEY, Split
+
+    t = pd.read_parquet(results / f"table_{name}_S2.parquet", columns=["molecule_id", "ik14", "hit", "part", "row", "lib_key"])
+    pc = t["part"].astype(str) + ":" + t["row"].astype("Int64").astype(str)
+    t = t.assign(sid=pc.where(t["part"].notna(), "lib:" + t["lib_key"].astype(str)).astype(str))
+    t = t.drop_duplicates(["molecule_id", "ik14"]).sort_values("molecule_id", kind="stable")
+    with_answer = t.groupby("molecule_id")["hit"].any()
+    mols = np.array(sorted(with_answer[with_answer].index))
+    if max_mols and len(mols) > max_mols:
+        mols = np.sort(np.random.default_rng(seed).choice(mols, max_mols, replace=False))
+    t = t[t["molecule_id"].isin(set(mols))]
+    keys = np.load(results / f"candfp_{name}_keys.npy")
+    fp_row = np.minimum(np.searchsorted(keys, t["sid"].to_numpy()), len(keys) - 1)
+    if not (keys[fp_row] == t["sid"].to_numpy()).all():
+        raise ValueError(f"{name}: candidate fingerprints are stale; rerun build_candidate_fps.py")
+    packed = np.ascontiguousarray(np.load(results / f"candfp_{name}.npy", mmap_mode="r")[np.sort(fp_row)])
+    order = np.argsort(fp_row, kind="stable")
+    inv = np.empty_like(order)
+    inv[order] = np.arange(len(order))
+    packed = packed[inv]  # back to table order
+    sizes = t.groupby("molecule_id", sort=True).size().reindex(mols).to_numpy()
+    offsets = np.concatenate([[0], np.cumsum(sizes)])
+    hit = t["hit"].to_numpy().astype(bool)
+    answer = np.array([int(np.flatnonzero(hit[offsets[i]:offsets[i + 1]])[0]) for i in range(len(mols))])
+    split = Split.load(splits_dir / f"{name}.npz")
+    from casmi.data import load_train_meta
+
+    meta = load_train_meta()
+    rows = np.sort(split.query_rows)
+    qmol = meta[KEY].to_numpy()[rows]
+    keep = np.isin(qmol, mols)
+    return CandidateSet(name, rows[keep], qmol[keep], mols, offsets, packed, answer)
+
+
+@torch.no_grad()
+def evaluate(cs: CandidateSet, model: torch.nn.Module, senc: torch.nn.Module,
+             inputs: Callable[[np.ndarray], tuple], device: torch.device, chunk: int = 1024) -> dict[str, float]:
+    """MRR (and top-1) of the answer by `emb` and `tani`. `inputs(rows)` returns the model input
+    tuple for train rows, as in train_contrastive.py."""
+    from casmi.contrastive import molecule_outputs
+
+    was_training = model.training, senc.training
+    model.eval()
+    senc.eval()
+    parts_p, parts_e = [], []
+    for s in range(0, len(cs.query_rows), chunk):
+        x = inputs(cs.query_rows[s:s + chunk])
+        logits, z = model(*x)
+        parts_p.append(torch.sigmoid(logits.float()))
+        parts_e.append(z.float())
+    probs, embs = torch.cat(parts_p), torch.cat(parts_e)
+    uniq, inv = np.unique(cs.query_mol, return_inverse=True)
+    inv_t = torch.from_numpy(inv).to(device)
+    n = torch.bincount(inv_t, minlength=len(uniq)).float()[:, None]
+    p_mol = torch.zeros(len(uniq), probs.shape[1], device=device).index_add_(0, inv_t, probs) / n
+    e_mol = torch.nn.functional.normalize(torch.zeros(len(uniq), embs.shape[1], device=device).index_add_(0, inv_t, embs), dim=1)
+    pos = {m: i for i, m in enumerate(uniq)}
+    rr = {"emb": [], "tani": []}
+    for i, mol in enumerate(cs.mols):
+        if mol not in pos:
+            continue
+        j = pos[mol]
+        packed = torch.from_numpy(cs.packed[cs.offsets[i]:cs.offsets[i + 1]]).to(device)
+        bits = _unpack(packed)
+        emb = (senc(bits) @ e_mol[j]).cpu().numpy()
+        inter = bits @ p_mol[j]
+        tani = (inter / (p_mol[j].sum() + bits.sum(1) - inter).clamp(min=1e-9)).cpu().numpy()
+        for key, sc in (("emb", emb), ("tani", tani)):
+            rr[key].append(1.0 / answer_rank(sc, cs.answer[i]))
+    if was_training[0]:
+        model.train()
+    if was_training[1]:
+        senc.train()
+    out = {}
+    for key, v in rr.items():
+        v = np.asarray(v)
+        out[f"{cs.name}_{key}_mrr"] = float(v.mean()) if len(v) else float("nan")
+        out[f"{cs.name}_{key}_top1"] = float((v == 1.0).mean()) if len(v) else float("nan")
+    return out
+
+
+def _unpack(packed: torch.Tensor) -> torch.Tensor:
+    """(n, N_BITS/8) uint8 -> (n, N_BITS) float32 bits, MSB first like np.unpackbits."""
+    shifts = torch.arange(7, -1, -1, device=packed.device, dtype=torch.uint8)
+    return ((packed[:, :, None] >> shifts) & 1).reshape(len(packed), -1)[:, :N_BITS].float()
