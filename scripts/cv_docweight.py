@@ -51,12 +51,14 @@ def main() -> None:
     ap.add_argument("--unweighted-only", action="store_true", help="skip the documentation-weighted runs")
     ap.add_argument("--dump", action="store_true",
                     help="write the top OOF_TOP out-of-fold ranker scores (unweighted) to results/oof<tag>_<scenario>.parquet")
+    ap.add_argument("--drop", nargs="*", default=[], help="feature name prefixes to leave out (e.g. lsid lpmid pop)")
     ap.add_argument("--taus", type=float, nargs="+", default=[2.0, 0.9], help="library gate thresholds")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     target = np.load(ROOT / "data" / "interim" / "doc_target.npz")
     tables = {(n, s): load(n, s, args.model, args.analogs) for n in (HOLD, NP) for s in ("S1", "S2")}
-    feats = select_features(tables[NP, "S2"])
+    feats = [f for f in select_features(tables[NP, "S2"]) if not f.startswith(tuple(args.drop))]
+    log.info("%d features (dropped prefixes: %s)", len(feats), args.drop or "none")
     ids = np.array(sorted(Split.load(ROOT / "data" / "splits" / f"{HOLD}.npz").truth))
     folds = fold_of(pd.Series(ids))
     rows, per_mol, oof = [], [], []

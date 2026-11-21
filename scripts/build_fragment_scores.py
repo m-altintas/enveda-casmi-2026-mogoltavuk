@@ -80,14 +80,19 @@ def score_pair(masses: dict[int, np.ndarray | None], spectra: list, ppm: float, 
 
 
 def load_fragments(ids: np.ndarray, depths: tuple[int, ...], cache: Path) -> dict:
+    """Fragment masses per structure id; only structures missing from `cache` are fragmented."""
+    frags: dict = {}
     if cache.exists():
         with cache.open("rb") as f:
             frags = pickle.load(f)
-        if set(ids) <= set(frags):
-            return frags
-    smiles = candidate_smiles(ids)
+    missing = [i for i in ids if i not in frags]
+    log.info("fragment cache %s: %d cached, %d to fragment", cache.name, len(ids) - len(missing), len(missing))
+    if not missing:
+        return frags
+    smiles = candidate_smiles(np.asarray(missing))
     with Pool(max(1, (os.cpu_count() or 2) - 2)) as pool:
-        frags = dict(zip(ids, pool.map(_fragment, [(s, depths) for s in smiles], chunksize=64)))
+        new = dict(zip(missing, pool.map(_fragment, [(s, depths) for s in smiles], chunksize=64)))
+    frags = {**frags, **new}
     with cache.open("wb") as f:
         pickle.dump(frags, f)
     return frags
@@ -101,6 +106,7 @@ def main() -> None:
     ap.add_argument("--depths", type=int, nargs="+", default=[1, 2])
     ap.add_argument("--ppm", type=float, default=15.0)
     ap.add_argument("--h-shift", type=int, default=2)
+    ap.add_argument("--cache-tag", default=None, help="reuse results/fragmasses<cache-tag>_d<depths>.pkl (default: --tag)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     start = time.time()
@@ -109,7 +115,7 @@ def main() -> None:
     ids = np.unique(t["sid"].to_numpy())
     depths = tuple(sorted(args.depths))
     log.info("%d (molecule, structure) pairs, %d structures", len(t), len(ids))
-    frags = load_fragments(ids, depths, RESULTS / f"fragmasses{args.tag}_d{''.join(map(str, depths))}.pkl")
+    frags = load_fragments(ids, depths, RESULTS / f"fragmasses{args.cache_tag or args.tag}_d{''.join(map(str, depths))}.pkl")
     log.info("fragments ready in %.0fs; failed %d", time.time() - start,
              sum(f[depths[-1]] is None for f in frags.values()))
     spectra = query_spectra(args.split)
