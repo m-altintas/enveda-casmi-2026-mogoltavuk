@@ -65,6 +65,8 @@ FRAG_BUDGET_S = int(os.environ.get("CASMI_FRAG_BUDGET_S", "5400"))  # notebook l
 PUBCHEM_CAP = int(os.environ.get("CASMI_CAP", str(CAP)))
 # Diagnostic probe: rank by PubChem documentation alone (no spectrum evidence, no fragment stage).
 POP_ONLY = os.environ.get("CASMI_POP_ONLY", "0") == "1"
+LAYOUT = os.environ.get("CASMI_LAYOUT", "")  # "pool_first": casmi.layout, PubChem-only rows at CASMI_SLOTS
+SLOTS = tuple(int(x) for x in os.environ.get("CASMI_SLOTS", "2,4,6,8,10").split(",") if x)
 ANALOG_K, ANALOG_N = 20, 10  # analog spectra per query spectrum, analog structures per molecule
 
 
@@ -245,6 +247,15 @@ def main() -> None:
             score = fragment_stage(t, score, test, q_mz, q_int)
         except Exception:  # noqa: BLE001 - fall back to the ranker order rather than lose the submission
             log.exception("fragment stage failed; keeping the ranker scores")
+    if LAYOUT == "pool_first":
+        from casmi.layout import pool_first, pool_mask
+
+        try:
+            in_pool = pool_mask(t["lib_key"], t["np"])
+            score = pool_first(t["molecule_id"].to_numpy(), score, in_pool, SLOTS)
+            log.info("pool-first layout, PubChem slots %s: %.1f%% of rows in the pool", SLOTS, 100 * in_pool.mean())
+        except Exception:  # noqa: BLE001 - keep the scored order rather than lose the submission
+            log.exception("pool-first layout failed; keeping the scored order")
     t["score"] = library_gate(t, score, GATE_TAU)
     log.info("library gate tau %.2f: %d molecules gated", GATE_TAU, t.loc[t["score"] > 1e5, "molecule_id"].nunique())
     t = t.sort_values(["molecule_id", "score"], ascending=[True, False], kind="stable")
