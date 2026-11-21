@@ -57,6 +57,7 @@ log = logging.getLogger("predict")
 GATE_TAU = float(os.environ.get("CASMI_GATE_TAU", "2.0"))
 # Ranker file in the code dataset; probes ship extra rankers next to the default one.
 RANKER_FILE = os.environ.get("CASMI_RANKER", "ranker.txt")
+FP_FILE = os.environ.get("CASMI_FPMODEL", "fpmodel.pt")  # spectrum model shipped in the code dataset
 # Second stage: rerank each molecule's top candidates by fragment evidence (casmi.fragments); 0 disables.
 USE_FRAGMENTS = os.environ.get("CASMI_FRAGMENTS", "1") != "0"
 FRAG_BUDGET_S = int(os.environ.get("CASMI_FRAG_BUDGET_S", "5400"))  # notebook limit is 9 h; the rest takes ~15 min
@@ -91,7 +92,7 @@ def spectral_scores(t: pd.DataFrame, packed: np.ndarray, test: pd.DataFrame, q_m
     from casmi.fpmodel import adduct_index, featurize, load_model, molecule_probs
 
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    path = CODE / "fpmodel.pt"
+    path = CODE / FP_FILE
     dual = "struct_state" in torch.load(path, map_location="cpu")
     adducts = test["adduct"].astype(str).to_numpy()
     prec = test["precursor_mz"].to_numpy(np.float64)
@@ -218,7 +219,7 @@ def main() -> None:
     t = t.dropna(subset=["smiles"]).reset_index(drop=True)
     booster = lgb.Booster(model_file=str(CODE / RANKER_FILE))
     log.info("ranker %s: %d features", RANKER_FILE, booster.num_feature())
-    use_fp = (CODE / "fpmodel.pt").exists()
+    use_fp = (CODE / FP_FILE).exists()
     use_analogs = any(f.startswith("ana_") for f in booster.feature_name())
     if use_fp or use_analogs:
         ensure_rdkit()

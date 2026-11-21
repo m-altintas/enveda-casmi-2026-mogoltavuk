@@ -24,6 +24,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--ranker", default=f"ranker_{RANKER}_all", help="model file stem under models/")
     ap.add_argument("--fp-model", default=FP_MODEL, help="model file stem under models/, or 'none'")
+    ap.add_argument("--extra-models", nargs="*", default=[], help="more spectrum models, shipped as <stem>.pt (probes)")
     ap.add_argument("--extra-rankers", nargs="*", default=[], help="more model stems, shipped as <stem>.txt (probes)")
     ap.add_argument("--out", default=str(OUT))
     args = ap.parse_args()
@@ -42,6 +43,8 @@ def main() -> None:
     shutil.copy(ROOT / "models" / f"{args.ranker}.txt", out / "ranker.txt")
     for stem in args.extra_rankers:
         shutil.copy(ROOT / "models" / f"{stem}.txt", out / f"{stem}.txt")
+    for stem in args.extra_models:
+        shutil.copy(ROOT / "models" / f"{stem}.pt", out / f"{stem}.pt")
     if args.fp_model != "none":
         shutil.copy(ROOT / "models" / f"{args.fp_model}.pt", out / "fpmodel.pt")
     meta = {"title": "casmi-mogoltavuk-code", "id": SLUG, "licenses": [{"name": "other"}]}
