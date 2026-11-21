@@ -50,4 +50,8 @@ Pool = train-library structure or COCONUT. Share of CV answers in the pool: S1 0
 
 | Submission | Change | Calibrated CV | Public LB |
 |---|---|---|---|
-| (pending) | pool-first, slots 2,4,6,8,10 (`CASMI_LAYOUT=pool_first`) | 0.287 | pending |
+| 58690859 | pool-first, slots 2,4,6,8,10 (`CASMI_LAYOUT=pool_first`) | 0.287 | **0.284** |
+
+The calibrated CV predicted the probe within 0.003 (third held-out probe it gets right after the
+doc-free and fragment-free rankers). The pool effect of the frozen core does not carry over to
+our ranker; the calibrated CV can be trusted for layout decisions. Branch kept, not merged.
