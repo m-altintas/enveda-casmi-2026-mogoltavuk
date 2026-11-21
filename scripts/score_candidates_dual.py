@@ -22,13 +22,15 @@ from casmi.contrastive import embed_structures, load_dual, molecule_outputs  # n
 from casmi.data import PEAKS_INT, PEAKS_MZ, ROOT, load_train_meta  # noqa: E402
 from casmi.fingerprints import N_BITS, tanimoto_to_probs  # noqa: E402
 from casmi.fpmodel import adduct_index, featurize  # noqa: E402
+from casmi.peakformer import PeakTransformer  # noqa: E402
 from casmi.splits import KEY, Split  # noqa: E402
 
 log = logging.getLogger(__name__)
 RESULTS = ROOT / "results"
 
 
-def query_inputs(meta: pd.DataFrame, rows: np.ndarray, dev) -> tuple[np.ndarray, torch.Tensor]:
+def query_inputs(meta: pd.DataFrame, rows: np.ndarray, dev, raw: bool = False):
+    """Molecule ids and model inputs: featurized tensor, or the raw per-row tensors if `raw`."""
     rows = np.sort(rows)
     q = meta.iloc[rows]
     add = q["adduct"].astype(str).to_numpy()
@@ -36,8 +38,8 @@ def query_inputs(meta: pd.DataFrame, rows: np.ndarray, dev) -> tuple[np.ndarray,
     mass = np.array([neutral_mass(p, a) for p, a in zip(prec, add)], dtype=np.float32)
     mz = np.load(PEAKS_MZ, mmap_mode="r")[rows]
     it = np.load(PEAKS_INT, mmap_mode="r")[rows]
-    x = featurize(*(torch.from_numpy(np.ascontiguousarray(a)).to(dev) for a in (mz, it, prec, adduct_index(add), mass)))
-    return q[KEY].to_numpy(), x
+    t = tuple(torch.from_numpy(np.ascontiguousarray(a)).to(dev) for a in (mz, it, prec, adduct_index(add), mass))
+    return q[KEY].to_numpy(), (t if raw else featurize(*t))
 
 
 def main() -> None:
@@ -49,7 +51,8 @@ def main() -> None:
     model, senc = load_dual(ROOT / "models" / f"{args.model}.pt", dev)
     meta = load_train_meta()
     for name in ("np_examples", "holdout_2000_s0"):
-        ids, x = query_inputs(meta, Split.load(ROOT / "data" / "splits" / f"{name}.npz").query_rows, dev)
+        rows = Split.load(ROOT / "data" / "splits" / f"{name}.npz").query_rows
+        ids, x = query_inputs(meta, rows, dev, raw=isinstance(model, PeakTransformer))
         mols, probs, embs = molecule_outputs(model, ids, x)
         pos = pd.Series(np.arange(len(mols)), index=mols)
         keys = np.load(RESULTS / f"candfp_{name}_keys.npy")

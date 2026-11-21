@@ -76,8 +76,13 @@ class DualHeadMLP(nn.Module):
         return self.fp_head(h), F.normalize(self.emb_head(h), dim=1)
 
 
-def load_dual(path, device: torch.device) -> tuple[DualHeadMLP, StructureEncoder]:
+def load_dual(path, device: torch.device) -> tuple[nn.Module, StructureEncoder]:
+    """(spectrum model, structure encoder); a PeakTransformer when the checkpoint says so."""
     ckpt = torch.load(path, map_location=device)
+    if ckpt.get("arch") == "transformer":
+        from casmi.peakformer import load_peakformer
+
+        return load_peakformer(path, device)
     model = DualHeadMLP(hidden=ckpt["hidden"], dim=ckpt["dim"]).to(device).eval()
     model.load_state_dict(ckpt["state"])
     senc = StructureEncoder(dim=ckpt["dim"]).to(device).eval()
@@ -86,11 +91,16 @@ def load_dual(path, device: torch.device) -> tuple[DualHeadMLP, StructureEncoder
 
 
 @torch.no_grad()
-def molecule_outputs(model: DualHeadMLP, ids: np.ndarray, x: torch.Tensor, chunk: int = 8192):
-    """Per-molecule mean fingerprint probabilities and unit mean embedding, rows sorted by id."""
+def molecule_outputs(model: nn.Module, ids: np.ndarray, x, chunk: int = 8192):
+    """Per-molecule mean fingerprint probabilities and unit mean embedding, rows sorted by id.
+
+    x is the featurized tensor (DualHeadMLP) or a tuple of per-row tensors (PeakTransformer)."""
+    xs = x if isinstance(x, tuple) else (x,)
+    if isinstance(x, tuple):
+        chunk = min(chunk, 1024)  # transformer activations must fit a 4 GB GPU
     probs, embs = [], []
-    for s in range(0, len(x), chunk):
-        logits, z = model(x[s:s + chunk])
+    for s in range(0, len(xs[0]), chunk):
+        logits, z = model(*(a[s:s + chunk] for a in xs))
         probs.append(torch.sigmoid(logits.float()).cpu())
         embs.append(z.float().cpu())
     uniq, inv = np.unique(np.asarray(ids), return_inverse=True)
