@@ -59,12 +59,24 @@ def s2_doc_weights(t: pd.DataFrame, target) -> pd.Series:
     return t["molecule_id"].map(w).fillna(1.0)
 
 
-def training_frame(tables: dict, name: str, target=None) -> pd.DataFrame:
+def calibration_weights(beta: float) -> pd.Series:
+    """casmi.calibration tilt weights for the molecules of every CV split (molecule -> weight)."""
+    from casmi.calibration import documentation_level, tilt_weights
+
+    rec = pd.concat([pd.read_parquet(RESULTS / f"pubchem_recall_{n}.parquet") for n in NAMES]).drop_duplicates("molecule")
+    x = documentation_level(rec["rank_sid_pmid_10.0"].where(rec["hit_10.0"]).to_numpy())
+    return pd.Series(tilt_weights(x, beta), index=rec["molecule"].to_numpy())
+
+
+def training_frame(tables: dict, name: str, target=None, mol_weights: pd.Series | None = None) -> pd.DataFrame:
+    """S1 + S2 training rows of split `name`; `mol_weights` (molecule -> weight) multiplies both."""
     parts = []
     for scenario, w in (("S1", MIX_S1), ("S2", 1 - MIX_S1)):
         t = subsample(tables[name, scenario])
         t = t[t.groupby("molecule_id")["hit"].transform("any")]
         weight = w * s2_doc_weights(t, target) if (target is not None and scenario == "S2") else w
+        if mol_weights is not None:
+            weight = weight * t["molecule_id"].map(mol_weights).fillna(1.0)
         parts.append(t.assign(group=scenario + "/" + t["molecule_id"], weight=weight))
     return pd.concat(parts, ignore_index=True).sort_values("group", kind="stable")
 
@@ -77,17 +89,21 @@ def main() -> None:
     ap.add_argument("--docweight", action="store_true",
                     help="weight S2 molecules to the class-2 documentation profile (data/interim/doc_target.npz)")
     ap.add_argument("--analogs", action="store_true", help="join results/analog_<split>_<scenario>.parquet")
+    ap.add_argument("--calib-beta", type=float, default=None,
+                    help="weight training molecules by casmi.calibration tilt weights with this beta")
     ap.add_argument("--drop", nargs="*", default=[], help="feature name prefixes to leave out (e.g. lsid lpmid pop)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     target = np.load(ROOT / "data" / "interim" / "doc_target.npz") if args.docweight else None
+    mw = calibration_weights(args.calib_beta) if args.calib_beta is not None else None
 
     tables = {(n, s): load(n, s, args.model, args.analogs) for n in NAMES for s in ("S1", "S2")}
     feats = [f for f in select_features(tables[NAMES[0], "S2"]) if not f.startswith(tuple(args.drop))]
     sizes = {n: len(Split.load(SPLITS / f"{n}.npz").truth) for n in NAMES}
-    report = {"features": feats, "mix_s1": MIX_S1, "docweight": args.docweight, "drop": args.drop, "analogs": args.analogs}
+    report = {"features": feats, "mix_s1": MIX_S1, "docweight": args.docweight, "drop": args.drop, "analogs": args.analogs,
+              "calib_beta": args.calib_beta}
     for train, test in (NAMES, NAMES[::-1]):
-        tr = training_frame(tables, train, target)
+        tr = training_frame(tables, train, target, mw)
         ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],
                          group=tr.groupby("group", sort=False).size().to_numpy())
         booster = lgb.train(PARAMS, ds, num_boost_round=args.rounds)
@@ -104,7 +120,7 @@ def main() -> None:
         report[f"train_{train}_test_{test}"] = res
         log.info("train %s -> test %s: %s", train, test, {k: v for k, v in res.items() if k != "importance"})
     # Deployment model: both splits, same settings (no score: nothing is left out).
-    tr = pd.concat([training_frame(tables, n, target).assign(group=lambda d, n=n: n + "/" + d["group"]) for n in NAMES])
+    tr = pd.concat([training_frame(tables, n, target, mw).assign(group=lambda d, n=n: n + "/" + d["group"]) for n in NAMES])
     tr = tr.sort_values("group", kind="stable")
     ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],
                      group=tr.groupby("group", sort=False).size().to_numpy())
