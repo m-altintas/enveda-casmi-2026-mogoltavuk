@@ -166,6 +166,7 @@ def main() -> None:
                **evaluate(model, senc, inputs, decoys, fps, va, args.val_decoys),
                **{k: v for cs in spec_sets for k, v in spec_evaluate(cs, model, senc, lambda r: inputs(r)[0], dev).items()},
                "minutes": round((time.time() - start) / 60, 1)}
+        rec["spec_score"] = float(np.mean([rec[f"{cs.name}_{k}_mrr"] for cs in spec_sets for k in ("emb", "tani")]))
         history.append(rec)
         log.info(json.dumps(rec))
         ckpt = {"state": model.state_dict(), "struct_state": senc.state_dict(), "hidden": args.hidden, "dim": args.dim,
@@ -173,7 +174,6 @@ def main() -> None:
         MODELS.mkdir(exist_ok=True)
         if args.save_every:
             torch.save(ckpt, MODELS / f"{args.name}_e{epoch}.pt")
-        rec["spec_score"] = float(np.mean([rec[f"{cs.name}_{k}_mrr"] for cs in spec_sets for k in ("emb", "tani")]))
         key = rec["spec_score"] if args.select == "spec" else rec["val_top1_emb"]
         if key > best:
             best = key

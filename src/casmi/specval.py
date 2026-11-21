@@ -4,8 +4,10 @@ The isomer validation inside train_contrastive.py (random held-out training stru
 same-mass training structures) rewards learning the large synthetic libraries and did not predict
 pipeline gains (docs/reports/2026-11-22-peak-transformer.md). This module scores a model the way
 the pipeline uses it: per CV molecule, the mean spectrum outputs over its query spectra against
-every candidate of its S2 candidate table, by embedding (`emb`) and by predicted-fingerprint
-Tanimoto (`tani`). The metric is the MRR of the answer over molecules whose answer is among the
+every candidate of its S2 candidate table, by embedding (`emb`), by predicted-fingerprint
+Tanimoto (`tani`) and by `lsum`, the sum of the mean fingerprint logits over the candidate's set
+bits (equal, up to a candidate-independent constant, to the Bernoulli log-likelihood of the
+candidate fingerprint; the scoring rule of the public FPNet). The metric is the MRR of the answer over molecules whose answer is among the
 candidates (ties count half).
 """
 
@@ -87,20 +89,22 @@ def evaluate(cs: CandidateSet, model: torch.nn.Module, senc: torch.nn.Module,
     was_training = model.training, senc.training
     model.eval()
     senc.eval()
-    parts_p, parts_e = [], []
+    parts_p, parts_e, parts_l = [], [], []
     for s in range(0, len(cs.query_rows), chunk):
         x = inputs(cs.query_rows[s:s + chunk])
         logits, z = model(*x)
         parts_p.append(torch.sigmoid(logits.float()))
         parts_e.append(z.float())
-    probs, embs = torch.cat(parts_p), torch.cat(parts_e)
+        parts_l.append(logits.float())
+    probs, embs, logits_all = torch.cat(parts_p), torch.cat(parts_e), torch.cat(parts_l)
     uniq, inv = np.unique(cs.query_mol, return_inverse=True)
     inv_t = torch.from_numpy(inv).to(device)
     n = torch.bincount(inv_t, minlength=len(uniq)).float()[:, None]
     p_mol = torch.zeros(len(uniq), probs.shape[1], device=device).index_add_(0, inv_t, probs) / n
+    l_mol = torch.zeros(len(uniq), logits_all.shape[1], device=device).index_add_(0, inv_t, logits_all) / n
     e_mol = torch.nn.functional.normalize(torch.zeros(len(uniq), embs.shape[1], device=device).index_add_(0, inv_t, embs), dim=1)
     pos = {m: i for i, m in enumerate(uniq)}
-    rr = {"emb": [], "tani": []}
+    rr = {"emb": [], "tani": [], "lsum": []}
     for i, mol in enumerate(cs.mols):
         if mol not in pos:
             continue
@@ -110,7 +114,8 @@ def evaluate(cs: CandidateSet, model: torch.nn.Module, senc: torch.nn.Module,
         emb = (senc(bits) @ e_mol[j]).cpu().numpy()
         inter = bits @ p_mol[j]
         tani = (inter / (p_mol[j].sum() + bits.sum(1) - inter).clamp(min=1e-9)).cpu().numpy()
-        for key, sc in (("emb", emb), ("tani", tani)):
+        lsum = (bits @ l_mol[j]).cpu().numpy()
+        for key, sc in (("emb", emb), ("tani", tani), ("lsum", lsum)):
             rr[key].append(1.0 / answer_rank(sc, cs.answer[i]))
     if was_training[0]:
         model.train()

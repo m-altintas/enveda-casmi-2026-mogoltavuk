@@ -58,3 +58,4 @@ def test_evaluate_perfect_model_scores_one():
     assert out["t_tani_mrr"] == pytest.approx(1.0)
     assert out["t_emb_mrr"] == pytest.approx(1.0)
     assert out["t_tani_top1"] == pytest.approx(1.0)
+    assert out["t_lsum_mrr"] == pytest.approx(1.0)
