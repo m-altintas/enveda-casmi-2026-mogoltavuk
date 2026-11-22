@@ -8,8 +8,10 @@ parquet inputs for scripts/iceberg_score.py:
 - results/iceberg_queries_<split>.parquet: one row per query spectrum (molecule_id, adduct,
   collision energy, instrument, precursor m/z, peaks).
 
-`--exclude-msg` drops molecules whose answer is in MassSpecGym 1.5, ICEBERG's training set, so the
-CV is not inflated by leakage.
+`--exclude-msg` drops molecules whose answer is in MassSpecGym 1.5, ICEBERG's (and GLACIER's)
+training set, so the CV is not inflated by leakage. Jobs carry the candidate's molecular formula;
+`--multi-formula` keeps only candidates that share it with another candidate of the same molecule,
+the only ones a within-formula reorder can move.
 """
 
 import argparse
@@ -20,6 +22,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
+from rdkit import Chem
+from rdkit.Chem.rdMolDescriptors import CalcMolFormula
 
 sys.path.insert(0, str(Path(__file__).parent))
 from build_candidate_fps import structure_ids  # noqa: E402
@@ -44,6 +48,11 @@ def instrument_name(raw: object) -> str:
     if "tof" in s:
         return "QTOF"
     return "Unknown"
+
+
+def formula(smiles: object) -> str | None:
+    mol = Chem.MolFromSmiles(smiles) if isinstance(smiles, str) else None
+    return CalcMolFormula(mol) if mol is not None else None
 
 
 def query_table(name: str, keep: set[str] | None) -> pd.DataFrame:
@@ -74,6 +83,7 @@ def main() -> None:
     ap.add_argument("--split", default="holdout_2000_s0")
     ap.add_argument("--top", type=int, default=20)
     ap.add_argument("--exclude-msg", action="store_true")
+    ap.add_argument("--multi-formula", action="store_true")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     keep = None
@@ -93,9 +103,13 @@ def main() -> None:
     uniq = np.unique(jobs["sid"].to_numpy())
     smiles = dict(zip(uniq, candidate_smiles(uniq)))
     jobs = jobs.assign(smiles=jobs["sid"].map(smiles))
+    jobs = jobs.assign(formula=jobs["smiles"].map(formula))
+    if args.multi_formula:
+        jobs = jobs[jobs.groupby(["molecule_id", "formula"])["sid"].transform("size") > 1].reset_index(drop=True)
     log.info("%d pairs, %d structures, %d without smiles", len(jobs), len(uniq), jobs["smiles"].isna().sum())
     suffix = "_clean" if args.exclude_msg else ""
-    jobs.to_parquet(RESULTS / f"iceberg_jobs{args.tag}{suffix}_top{args.top}.parquet", index=False)
+    multi = "_multi" if args.multi_formula else ""
+    jobs.to_parquet(RESULTS / f"iceberg_jobs{args.tag}{suffix}_top{args.top}{multi}.parquet", index=False)
     q = query_table(args.split, keep)
     log.info("%d query spectra; adducts %s", len(q), q["adduct"].value_counts().to_dict())
     log.info("instruments %s; CE missing %d", q["instrument"].value_counts().to_dict(), q["ce"].isna().sum())
