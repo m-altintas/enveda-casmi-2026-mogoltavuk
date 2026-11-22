@@ -4,7 +4,10 @@ Same data rules as train_fpmodel.py: every structure of the np_examples / holdou
 queries is removed from training AND from the decoy pool, and 2% of the remaining structures are
 held out by key. Decoys for a spectrum are training structures within --decoy-ppm of its
 structure's mass. Validation reports isomer retrieval: top-1 of the true structure against up to
---val-decoys same-mass structures, by embedding and by predicted-fingerprint Tanimoto.
+--val-decoys same-mass structures, by embedding and by predicted-fingerprint Tanimoto. Each epoch
+also runs the test-like validation of casmi.specval (answer MRR among the np_examples and holdout
+PubChem candidates); --select spec (default) keeps the checkpoint with the best mean of those MRRs,
+because isomer top-1 did not predict pipeline gains.
 
 Writes models/<name>.pt (state, structure encoder, sizes) and models/<name>.json.
 """
@@ -28,6 +31,9 @@ from casmi.chem import neutral_mass  # noqa: E402
 from casmi.contrastive import DualHeadMLP, StructureEncoder, info_nce, isomer_windows, sample_decoys  # noqa: E402
 from casmi.data import INTERIM_DIR, PEAKS_INT, PEAKS_MZ, ROOT, STRUCTURE_MASS  # noqa: E402
 from casmi.fpmodel import adduct_index, featurize  # noqa: E402
+from casmi.peakformer import PeakTransformer  # noqa: E402
+from casmi.specval import evaluate as spec_evaluate  # noqa: E402
+from casmi.specval import load_candidate_set  # noqa: E402
 from casmi.splits import KEY  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -65,6 +71,12 @@ def main() -> None:
     p.add_argument("--val-decoys", type=int, default=99)
     p.add_argument("--max-hours", type=float, default=2.5)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--arch", choices=("mlp", "transformer"), default="mlp")
+    p.add_argument("--d-model", type=int, default=256, help="transformer width")
+    p.add_argument("--layers", type=int, default=4, help="transformer layers")
+    p.add_argument("--heads", type=int, default=8, help="transformer heads")
+    p.add_argument("--select", choices=("spec", "isomer"), default="spec",
+                   help="checkpoint selection: test-like candidate MRR (casmi.specval) or isomer top-1")
     p.add_argument("--save-every", action="store_true", help="also keep models/<name>_e<epoch>.pt for each epoch")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -103,8 +115,8 @@ def main() -> None:
 
     def inputs(idx: np.ndarray):
         i = torch.from_numpy(idx).to(dev)
-        x = featurize(mz[i], it[i].float(), prec_t[i], adduct_t[i], mass_t[i])
-        return x, target_t[i]
+        raw = (mz[i], it[i].float(), prec_t[i], adduct_t[i], mass_t[i])
+        return (raw if args.arch == "transformer" else (featurize(*raw),)), target_t[i]
 
     def decoys(tgt: torch.Tensor, k: int):
         pos = pool_pos_t[tgt]
@@ -113,7 +125,11 @@ def main() -> None:
         idx, valid = sample_decoys(lo_t[pos_c], hi_t[pos_c], pos_c, k, gen)
         return pool_rows_t[idx], valid & has[:, None]
 
-    model = DualHeadMLP(hidden=args.hidden, dim=args.dim).to(dev)
+    arch_kwargs = (dict(d_model=args.d_model, layers=args.layers, heads=args.heads, dim=args.dim)
+                   if args.arch == "transformer" else dict(hidden=args.hidden, dim=args.dim))
+    spec_sets = [load_candidate_set(n, ROOT / "results", ROOT / "data" / "splits") for n in ("np_examples", "holdout_2000_s0")]
+    model = (PeakTransformer if args.arch == "transformer" else DualHeadMLP)(**arch_kwargs).to(dev)
+    log.info("%s: %.1fM parameters", args.arch, sum(q.numel() for q in model.parameters()) / 1e6)
     senc = StructureEncoder(dim=args.dim).to(dev)
     params = list(model.parameters()) + list(senc.parameters())
     opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=1e-4)
@@ -130,7 +146,7 @@ def main() -> None:
             x, tgt = inputs(order[s * args.batch:(s + 1) * args.batch])
             dec_rows, valid = decoys(tgt, args.decoys)
             with torch.autocast(dev.type, dtype=torch.float16, enabled=dev.type == "cuda"):
-                logits, z = model(x)
+                logits, z = model(*x)
                 bce = F.binary_cross_entropy_with_logits(logits, unpack(fps[tgt]))
                 z_pos = senc(unpack(fps[tgt]))
                 z_dec = senc(unpack(fps[dec_rows.reshape(-1)])).reshape(len(tgt), args.decoys, -1)
@@ -148,15 +164,19 @@ def main() -> None:
                 log.info("epoch %d step %d/%d bce %.4f nce %.3f", epoch, s, steps, bce.item(), nce.item())
         rec = {"epoch": epoch, "bce": tot_bce / steps, "nce": tot_nce / steps,
                **evaluate(model, senc, inputs, decoys, fps, va, args.val_decoys),
+               **{k: v for cs in spec_sets for k, v in spec_evaluate(cs, model, senc, lambda r: inputs(r)[0], dev).items()},
                "minutes": round((time.time() - start) / 60, 1)}
+        rec["spec_score"] = float(np.mean([rec[f"{cs.name}_{k}_mrr"] for cs in spec_sets for k in ("emb", "tani")]))
         history.append(rec)
         log.info(json.dumps(rec))
-        ckpt = {"state": model.state_dict(), "struct_state": senc.state_dict(), "hidden": args.hidden, "dim": args.dim}
+        ckpt = {"state": model.state_dict(), "struct_state": senc.state_dict(), "hidden": args.hidden, "dim": args.dim,
+                "arch": args.arch, "arch_kwargs": arch_kwargs}
         MODELS.mkdir(exist_ok=True)
         if args.save_every:
             torch.save(ckpt, MODELS / f"{args.name}_e{epoch}.pt")
-        if rec["val_top1_emb"] > best:
-            best = rec["val_top1_emb"]
+        key = rec["spec_score"] if args.select == "spec" else rec["val_top1_emb"]
+        if key > best:
+            best = key
             torch.save(ckpt, MODELS / f"{args.name}.pt")
         if (time.time() - start) / 3600 > args.max_hours:
             log.info("time budget reached")
@@ -173,7 +193,7 @@ def evaluate(model, senc, inputs, decoys, fps, va: np.ndarray, k: int) -> dict:
     top_emb, top_tani, tani_all, n_dec = [], [], [], []
     for s in range(0, len(va), EVAL_CHUNK):  # (chunk, k+1, 2048) float bits must fit a 4 GB GPU
         x, tgt = inputs(va[s:s + EVAL_CHUNK])
-        logits, z = model(x)
+        logits, z = model(*x)
         dec_rows, valid = decoys(tgt, k)
         cand = torch.cat([tgt[:, None], dec_rows], 1)
         bits = unpack(fps[cand.reshape(-1)]).reshape(len(tgt), k + 1, -1)

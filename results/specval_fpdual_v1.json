@@ -1,0 +1,14 @@
+{
+ "np_examples_emb_mrr": 0.24554170436479067,
+ "np_examples_emb_top1": 0.14285714285714285,
+ "np_examples_tani_mrr": 0.13966335125058504,
+ "np_examples_tani_top1": 0.07346938775510205,
+ "np_examples_lsum_mrr": 0.09155057094464307,
+ "np_examples_lsum_top1": 0.04897959183673469,
+ "holdout_2000_s0_emb_mrr": 0.2489442426241657,
+ "holdout_2000_s0_emb_top1": 0.136986301369863,
+ "holdout_2000_s0_tani_mrr": 0.13391042136339548,
+ "holdout_2000_s0_tani_top1": 0.06611078022632519,
+ "holdout_2000_s0_lsum_mrr": 0.09957411146484643,
+ "holdout_2000_s0_lsum_top1": 0.05062537224538416
+}

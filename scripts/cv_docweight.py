@@ -49,6 +49,8 @@ def main() -> None:
     ap.add_argument("--tag", default="", help="suffix for the output files")
     ap.add_argument("--leaves", type=int, default=PARAMS["num_leaves"], help="LightGBM num_leaves")
     ap.add_argument("--unweighted-only", action="store_true", help="skip the documentation-weighted runs")
+    ap.add_argument("--dump-pool", action="store_true",
+                    help="with --dump, also keep every pool candidate (train library or COCONUT) and a `pool` flag")
     ap.add_argument("--dump", action="store_true",
                     help="write the top OOF_TOP out-of-fold ranker scores (unweighted) to results/oof<tag>_<scenario>.parquet")
     ap.add_argument("--calib-beta", type=float, default=None,
@@ -85,6 +87,10 @@ def main() -> None:
                 if args.dump and not weighted:
                     d = t[["molecule_id", "ik14", "part", "row", "lib_key", "lib_smiles", "hit"]].assign(score=base)
                     top = d.groupby("molecule_id")["score"].rank(ascending=False, method="first") <= OOF_TOP
+                    if args.dump_pool:  # also every pool candidate: train-library or COCONUT structure
+                        npf = t["np"].fillna(-1).astype(int)
+                        d = d.assign(pool=(t["lib_key"].notna() | ((npf >= 0) & (npf & 1 > 0))).to_numpy())
+                        top = top | d["pool"]
                     oof.append(d[top].assign(scenario=s))
                 ans = t[t["hit"]].groupby("molecule_id")[["lsid", "lpmid"]].first().dropna()
                 for tau in args.taus:

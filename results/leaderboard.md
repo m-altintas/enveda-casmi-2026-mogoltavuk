@@ -10,6 +10,11 @@
 | 2026-11-20 | casmi-mogoltavuk-v2 | v4: analog-support features, gate 0.9 (tag sub/2026-11-20-analog-support) | - | 0.739 | 0.298 |
 | 2026-11-21 | casmi-mogoltavuk-probe (v1) | v4 with the library gate off (tag sub/2026-11-21-analog-gate-off) | - | 0.728 | 0.302 |
 | 2026-11-21 | casmi-mogoltavuk-probe (v2) | gate off + fragment rerank, top 50, w 0.3 (tag sub/2026-11-21-fragment-rerank) | - | 0.737 | 0.317 |
+| 2026-11-21 | casmi-mogoltavuk-probe2 (v1) | probe: documentation-only order (`CASMI_POP_ONLY=1`) | - | - | 0.110 |
+| 2026-11-21 | casmi-mogoltavuk-probe (v3) | probe: ranker without lsid/lpmid/pop | - | - | 0.295 |
+| 2026-11-21 | casmi-mogoltavuk-probe (v4) | probe: PubChem cap 20,000 | - | - | 0.317 |
+| 2026-11-21 | casmi-mogoltavuk-probe (v5) | probe: pool-first layout, PubChem-only at slots 2,4,6,8,10 (tag sub/2026-11-21-pool-first); calibrated CV 0.287 | - | - | 0.284 |
+| 2026-11-22 | casmi-mogoltavuk-probe (v6) | probe: fpdual_v2_e4 + its ranker (tag sub/2026-11-22-fpdual-v2e4); calibrated CV 0.317 | - | - | 0.305 |
 
 Probe reading: library search scores ~0 on novelty classes 2-3, so LB ≈ p(class 1) × S1 score
 → class 1 ≈ 0.154 / 0.91 ≈ 17% (≈ 21% using the holdout). ~80% of the test is class 2-3.
