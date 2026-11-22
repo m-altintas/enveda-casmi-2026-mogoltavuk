@@ -51,7 +51,13 @@ Pool = train-library structure or COCONUT. Share of CV answers in the pool: S1 0
 | Submission | Change | Calibrated CV | Public LB |
 |---|---|---|---|
 | 58690859 | pool-first, slots 2,4,6,8,10 (`CASMI_LAYOUT=pool_first`) | 0.287 | **0.284** |
+| 58692259 | fpdual_v2_e4 spectrum model + its ranker (`CASMI_FPMODEL`, `CASMI_RANKER`) | 0.317 | **0.305** |
 
 The calibrated CV predicted the probe within 0.003 (third held-out probe it gets right after the
 doc-free and fragment-free rankers). The pool effect of the frozen core does not carry over to
 our ranker; the calibrated CV can be trusted for layout decisions. Branch kept, not merged.
+
+fpdual_v2_e4 lost 0.012 against a calibrated prediction of +0.001 [-0.003, +0.005]: about
+1.5 molecule swaps on the public set, at the edge of LB noise. Its +0.06 test-like spectral MRR
+did not reach the board through the ranker. fpdual_v1 stays deployed. Lesson: spectral-only
+gains need a ranker that actually uses them; a better spectrum model alone is not a submission.
