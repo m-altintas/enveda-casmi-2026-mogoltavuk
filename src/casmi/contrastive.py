@@ -35,6 +35,17 @@ def sample_decoys(lo: torch.Tensor, hi: torch.Tensor, pos: torch.Tensor, k: int,
     return idx, idx != pos[:, None]
 
 
+def pick_negatives(ik14: np.ndarray, lsid: np.ndarray, exclude: set[str], k: int, top: int,
+                   rng: np.random.Generator) -> np.ndarray:
+    """Up to k window indices drawn without replacement from the `top` best-documented (by lsid)
+    structures whose key is not in `exclude`."""
+    ok = np.flatnonzero([key not in exclude for key in ik14]) if len(ik14) else np.array([], dtype=np.int64)
+    if len(ok) == 0:
+        return ok
+    best = ok[np.argsort(-np.asarray(lsid, dtype=np.float64)[ok], kind="stable")[:top]]
+    return rng.choice(best, size=min(k, len(best)), replace=False)
+
+
 def info_nce(z_spec: torch.Tensor, z_pos: torch.Tensor, z_dec: torch.Tensor, dec_valid: torch.Tensor,
              temp: float, same: torch.Tensor | None = None) -> torch.Tensor:
     """InfoNCE over [own structure, in-batch structures, decoys]; unit-norm inputs.

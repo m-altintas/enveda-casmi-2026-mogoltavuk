@@ -66,3 +66,23 @@ def test_molecule_outputs_average_per_molecule():
         full = torch.sigmoid(m(x)[0])
     assert np.allclose(p[0], full[[1, 3, 4]].mean(0).numpy(), atol=1e-5)
     assert np.allclose(np.linalg.norm(e, axis=1), 1.0, atol=1e-5)
+
+
+def test_pick_negatives_prefers_documented_and_excludes():
+    from casmi.contrastive import pick_negatives
+
+    ik14 = np.array(["A", "B", "C", "D", "E"])
+    lsid = np.array([5.0, 4.0, 3.0, 0.0, 9.0])
+    rng = np.random.default_rng(0)
+    idx = pick_negatives(ik14, lsid, exclude={"E"}, k=2, top=3, rng=rng)
+    assert len(idx) == 2 and set(idx.tolist()) <= {0, 1, 2}  # top 3 by lsid after dropping E
+    idx = pick_negatives(ik14, lsid, exclude={"E"}, k=10, top=3, rng=rng)
+    assert sorted(idx.tolist()) == [0, 1, 2]
+
+
+def test_pick_negatives_empty_window():
+    from casmi.contrastive import pick_negatives
+
+    idx = pick_negatives(np.array([], dtype=str), np.array([]), exclude=set(), k=4, top=10,
+                         rng=np.random.default_rng(0))
+    assert len(idx) == 0
