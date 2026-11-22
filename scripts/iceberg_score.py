@@ -1,4 +1,4 @@
-"""Score candidate structures by ICEBERG forward-predicted spectra (run in casmi-2026-iceberg).
+"""Score candidate structures by ICEBERG or GLACIER forward-predicted spectra (run in casmi-2026-iceberg).
 
 Inputs come from scripts/iceberg_export.py. For every (candidate, query-spectrum condition) the
 ICEBERG joint model (MassSpecGym-trained weights in models/iceberg_msg) predicts a spectrum, which is
@@ -8,6 +8,11 @@ handles with its merged collision embedding.
 
 Writes results/iceberg_<jobs-stem>.parquet: molecule_id, sid, ice_cos, ice_cos_sqrt (mean over
 the molecule's spectra) and ice_cos_max. Partial results are checkpointed so the run can resume.
+
+`--model glacier` uses the single GLACIER checkpoint (models/glacier_msg, MassSpecGym weights,
+[M+H]+ only) and writes results/glacier_<jobs-stem>.parquet with the same columns. The checkpoint
+is read with torch.load(weights_only=True) and loaded into a freshly built model, so no pickled
+code from the download is executed.
 """
 
 import argparse
@@ -20,6 +25,7 @@ import numpy as np
 import pandas as pd
 import torch
 
+from ms_pred.glacier.joint_model import JointModel as GlacierModel
 from ms_pred.iceberg.joint_model import JointModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))  # casmi needs py3.12, this env is 3.11
@@ -29,6 +35,7 @@ log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results"
 WEIGHTS = ROOT / "models" / "iceberg_msg"
+GLACIER_CKPT = ROOT / "models" / "glacier_msg" / "best.ckpt"
 
 
 INSTRUMENT_FALLBACK = {"Unknown": "QTOF", "IT-FT": "Orbitrap"}  # timsTOF is a QTOF
@@ -44,11 +51,24 @@ def conditions(queries: pd.DataFrame, adducts: set[str], instruments: set[str]) 
     return q[keep].reset_index(drop=True)
 
 
-def predict_specs(model: JointModel, smiles: list[str], ce: float, prec: float, adduct: str, instrument: str,
+def load_glacier(path: Path) -> GlacierModel:
+    """GLACIER from a plain state-dict checkpoint, without unpickling arbitrary objects."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    model = GlacierModel(**ckpt["hyper_parameters"])
+    model.load_state_dict(ckpt["state_dict"])
+    model.on_load_checkpoint(ckpt)
+    return model
+
+
+def predict_specs(model, smiles: list[str], ce: float, prec: float, adduct: str, instrument: str,
                   device: str, max_nodes: int) -> list[np.ndarray]:
     """Predicted (m/z, intensity) arrays; on CUDA out-of-memory the batch is split in halves."""
     n = len(smiles)
     try:
+        if isinstance(model, GlacierModel):
+            pred = model.predict_mol(smi=smiles, collision_eng=[ce] * n, adduct=[adduct] * n, device=device,
+                                     instrument=[instrument] * n)
+            return [s.detach().cpu().numpy() for s in pred["spec"]]
         pred = model.predict_mol(smi=smiles, collision_eng=[ce] * n, precursor_mz=[prec] * n, adduct=[adduct] * n,
                                  instrument=[instrument] * n, threshold=0.0, device=device, max_nodes=max_nodes,
                                  canonical_root_smi=False)
@@ -68,20 +88,25 @@ def main() -> None:
     ap.add_argument("--queries", required=True, help="results/iceberg_queries_*.parquet")
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--max-nodes", type=int, default=100)
+    ap.add_argument("--model", choices=("iceberg", "glacier"), default="iceberg")
     ap.add_argument("--limit", type=int, default=0, help="score only the first N molecules (timing)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = JointModel.from_checkpoints(str(WEIGHTS / "gen" / "best.ckpt"), str(WEIGHTS / "inten_contr" / "best.ckpt"))
-    model = model.to(device)
+    if args.model == "glacier":
+        model = load_glacier(GLACIER_CKPT).to(device)
+        adducts, instruments = set(model.supported_adducts), set(model.supported_instruments)
+    else:
+        model = JointModel.from_checkpoints(str(WEIGHTS / "gen" / "best.ckpt"), str(WEIGHTS / "inten_contr" / "best.ckpt"))
+        model = model.to(device)
+        adducts = set(model.gen_model_obj.supported_adducts) & set(model.inten_model_obj.supported_adducts)
+        instruments = set(model.gen_model_obj.supported_instruments) & set(model.inten_model_obj.supported_instruments)
     jobs = pd.read_parquet(RESULTS / args.jobs)
-    adducts = set(model.gen_model_obj.supported_adducts) & set(model.inten_model_obj.supported_adducts)
-    instruments = set(model.gen_model_obj.supported_instruments) & set(model.inten_model_obj.supported_instruments)
     queries = conditions(pd.read_parquet(RESULTS / args.queries), adducts, instruments)
     mols = sorted(set(jobs["molecule_id"]) & set(queries["molecule_id"]))
     if args.limit:
         mols = mols[: args.limit]
-    out_path = RESULTS / f"iceberg_{Path(args.jobs).stem.removeprefix('iceberg_jobs')}.parquet"
+    out_path = RESULTS / f"{args.model}_{Path(args.jobs).stem.removeprefix('iceberg_jobs')}.parquet"
     ckpt = out_path.with_suffix(".partial.parquet")
     done = pd.read_parquet(ckpt) if ckpt.exists() and not args.limit else pd.DataFrame()
     finished = set(done["molecule_id"]) if len(done) else set()
