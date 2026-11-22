@@ -9,6 +9,10 @@ Tanimoto (`tani`) and by `lsum`, the sum of the mean fingerprint logits over the
 bits (equal, up to a candidate-independent constant, to the Bernoulli log-likelihood of the
 candidate fingerprint; the scoring rule of the public FPNet). The metric is the MRR of the answer over molecules whose answer is among the
 candidates (ties count half).
+
+`within_formula=True` keeps only the candidates of the answer's formula, keyed by the candidate's
+mass error rounded to 0.01 ppm (same formula, same exact mass; checked against RDKit formulas:
+1.7% of keys mix two formulas, none splits one). The set is named `<name>_wf`.
 """
 
 from __future__ import annotations
@@ -41,16 +45,32 @@ def answer_rank(scores: np.ndarray, answer: int) -> float:
     return 1.0 + float(np.sum(scores > s)) + 0.5 * float(np.sum(scores == s) - 1)
 
 
-def load_candidate_set(name: str, results, splits_dir, max_mols: int | None = None, seed: int = 0) -> CandidateSet:
+FORMULA_PPM_DECIMALS = 2
+
+
+def same_formula_mask(molecule_id: np.ndarray, mass_err_ppm: np.ndarray, hit: np.ndarray) -> np.ndarray:
+    """Rows whose rounded mass error equals the answer's in the same molecule."""
+    import pandas as pd
+
+    key = np.round(np.asarray(mass_err_ppm, dtype=np.float64), FORMULA_PPM_DECIMALS)
+    d = pd.DataFrame({"m": molecule_id, "k": key, "h": np.asarray(hit, bool)})
+    answer_key = d[d["h"]].groupby("m")["k"].first()
+    return (d["m"].map(answer_key) == d["k"]).to_numpy()
+
+
+def load_candidate_set(name: str, results, splits_dir, max_mols: int | None = None, seed: int = 0,
+                       within_formula: bool = False) -> CandidateSet:
     """Build a CandidateSet from results/table_<name>_S2.parquet and results/candfp_<name>*.npy."""
     import pandas as pd
 
     from casmi.splits import KEY, Split
 
-    t = pd.read_parquet(results / f"table_{name}_S2.parquet", columns=["molecule_id", "ik14", "hit", "part", "row", "lib_key"])
+    t = pd.read_parquet(results / f"table_{name}_S2.parquet", columns=["molecule_id", "ik14", "hit", "part", "row", "lib_key", "mass_err_ppm"])
     pc = t["part"].astype(str) + ":" + t["row"].astype("Int64").astype(str)
     t = t.assign(sid=pc.where(t["part"].notna(), "lib:" + t["lib_key"].astype(str)).astype(str))
     t = t.drop_duplicates(["molecule_id", "ik14"]).sort_values("molecule_id", kind="stable")
+    if within_formula:
+        t = t[same_formula_mask(t["molecule_id"].to_numpy(), t["mass_err_ppm"].to_numpy(), t["hit"].to_numpy())]
     with_answer = t.groupby("molecule_id")["hit"].any()
     mols = np.array(sorted(with_answer[with_answer].index))
     if max_mols and len(mols) > max_mols:
@@ -76,7 +96,7 @@ def load_candidate_set(name: str, results, splits_dir, max_mols: int | None = No
     rows = np.sort(split.query_rows)
     qmol = meta[KEY].to_numpy()[rows]
     keep = np.isin(qmol, mols)
-    return CandidateSet(name, rows[keep], qmol[keep], mols, offsets, packed, answer)
+    return CandidateSet(f"{name}_wf" if within_formula else name, rows[keep], qmol[keep], mols, offsets, packed, answer)
 
 
 @torch.no_grad()

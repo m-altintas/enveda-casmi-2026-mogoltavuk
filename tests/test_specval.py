@@ -3,7 +3,7 @@ import pytest
 import torch
 
 from casmi.fingerprints import N_BITS
-from casmi.specval import CandidateSet, _unpack, answer_rank, evaluate
+from casmi.specval import CandidateSet, _unpack, answer_rank, evaluate, same_formula_mask
 
 
 def test_answer_rank_ties_share_mean_rank():
@@ -59,3 +59,15 @@ def test_evaluate_perfect_model_scores_one():
     assert out["t_emb_mrr"] == pytest.approx(1.0)
     assert out["t_tani_top1"] == pytest.approx(1.0)
     assert out["t_lsum_mrr"] == pytest.approx(1.0)
+
+
+def test_same_formula_mask_keeps_answer_mass_group():
+    mol = np.array(["a", "a", "a", "b", "b"])
+    err = np.array([1.234, 1.2341, -3.0, 0.5, 0.9])  # same formula -> same mass error
+    hit = np.array([True, False, False, False, True])
+    assert same_formula_mask(mol, err, hit).tolist() == [True, True, False, False, True]
+
+
+def test_same_formula_mask_drops_molecules_without_answer():
+    mol = np.array(["a", "a"])
+    assert not same_formula_mask(mol, np.array([0.1, 0.1]), np.array([False, False])).any()
