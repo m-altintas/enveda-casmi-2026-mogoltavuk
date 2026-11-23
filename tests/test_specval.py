@@ -71,3 +71,10 @@ def test_same_formula_mask_keeps_answer_mass_group():
 def test_same_formula_mask_drops_molecules_without_answer():
     mol = np.array(["a", "a"])
     assert not same_formula_mask(mol, np.array([0.1, 0.1]), np.array([False, False])).any()
+
+
+def test_unpack_keeps_full_packed_width():
+    packed = np.random.default_rng(1).integers(0, 256, size=(3, 866), dtype=np.uint8)
+    out = _unpack(torch.from_numpy(packed)).numpy()
+    assert out.shape == (3, 866 * 8)
+    assert np.array_equal(out, np.unpackbits(packed, axis=1).astype(np.float32))

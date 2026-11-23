@@ -20,7 +20,6 @@ import torch.nn.functional as F
 
 from casmi.chem import neutral_mass
 from casmi.data import INTERIM_DIR, PEAKS_INT, PEAKS_MZ, ROOT, load_train_meta
-from casmi.fingerprints import N_BITS
 from casmi.fpmodel import FingerprintMLP, adduct_index, featurize
 from casmi.splits import KEY, Split
 
@@ -33,7 +32,7 @@ SHIFTS = torch.arange(7, -1, -1, dtype=torch.uint8)
 def unpack(packed: torch.Tensor) -> torch.Tensor:
     """np.packbits rows (big-endian bit order) -> float bit matrix."""
     bits = (packed[:, :, None] >> SHIFTS.to(packed.device)) & 1
-    return bits.reshape(packed.shape[0], -1)[:, :N_BITS].float()
+    return bits.reshape(packed.shape[0], -1).float()  # full packed width (2048 Morgan or multifp)
 
 
 def soft_tanimoto(p: torch.Tensor, y: torch.Tensor) -> torch.Tensor:

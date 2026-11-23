@@ -94,9 +94,10 @@ def load_dual(path, device: torch.device) -> tuple[nn.Module, StructureEncoder]:
         from casmi.peakformer import load_peakformer
 
         return load_peakformer(path, device)
-    model = DualHeadMLP(hidden=ckpt["hidden"], dim=ckpt["dim"]).to(device).eval()
+    n_bits = ckpt.get("n_bits", N_BITS)  # older checkpoints: 2048-bit Morgan
+    model = DualHeadMLP(hidden=ckpt["hidden"], dim=ckpt["dim"], n_bits=n_bits).to(device).eval()
     model.load_state_dict(ckpt["state"])
-    senc = StructureEncoder(dim=ckpt["dim"]).to(device).eval()
+    senc = StructureEncoder(n_bits=n_bits, dim=ckpt["dim"]).to(device).eval()
     senc.load_state_dict(ckpt["struct_state"])
     return model, senc
 

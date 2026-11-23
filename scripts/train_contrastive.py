@@ -82,6 +82,8 @@ def main() -> None:
     p.add_argument("--bank-decoys", type=int, default=0, help="same-formula PubChem negatives per spectrum")
     p.add_argument("--select", choices=("spec", "isomer", "wf"), default="spec",
                    help="checkpoint selection: test-like candidate MRR (casmi.specval) or isomer top-1")
+    p.add_argument("--fp-kind", choices=("morgan", "mfp"), default="morgan",
+                   help="structure fingerprint: 2048-bit Morgan or the casmi.multifp target (train_mfp.npy)")
     p.add_argument("--save-every", action="store_true", help="also keep models/<name>_e<epoch>.pt for each epoch")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -110,7 +112,8 @@ def main() -> None:
     it = torch.from_numpy(np.load(PEAKS_INT).astype(np.float16)).to(dev)
     prec_t, adduct_t, mass_t = (torch.from_numpy(a).to(dev) for a in (prec, adduct, mass))
     target_t = torch.from_numpy(target).to(dev)
-    fps = torch.from_numpy(np.load(INTERIM_DIR / "train_fp.npy")).to(dev)
+    fps = torch.from_numpy(np.load(INTERIM_DIR / {"morgan": "train_fp.npy", "mfp": "train_mfp.npy"}[args.fp_kind])).to(dev)
+    n_bits = fps.shape[1] * 8
     pool_rows_t, pool_pos_t = torch.from_numpy(pool_rows).to(dev), torch.from_numpy(pool_pos).to(dev)
     lo_t, hi_t = torch.from_numpy(lo).to(dev), torch.from_numpy(hi).to(dev)
 
@@ -130,17 +133,19 @@ def main() -> None:
         idx, valid = sample_decoys(lo_t[pos_c], hi_t[pos_c], pos_c, k, gen)
         return pool_rows_t[idx], valid & has[:, None]
 
-    arch_kwargs = (dict(d_model=args.d_model, layers=args.layers, heads=args.heads, dim=args.dim)
-                   if args.arch == "transformer" else dict(hidden=args.hidden, dim=args.dim))
-    spec_sets = [load_candidate_set(n, ROOT / "results", ROOT / "data" / "splits", within_formula=wf)
+    arch_kwargs = (dict(d_model=args.d_model, layers=args.layers, heads=args.heads, dim=args.dim, n_bits=n_bits)
+                   if args.arch == "transformer" else dict(hidden=args.hidden, dim=args.dim, n_bits=n_bits))
+    spec_sets = [load_candidate_set(n, ROOT / "results", ROOT / "data" / "splits", within_formula=wf, fp_kind=args.fp_kind)
                  for wf in (False, True) for n in ("np_examples", "holdout_2000_s0")]
+    if args.bank_decoys and args.fp_kind != "morgan":
+        raise SystemExit("the isomer bank holds Morgan bits; rebuild it for --fp-kind mfp first")
     if args.bank_decoys:
         bank = torch.from_numpy(np.load(INTERIM_DIR / "isomer_bank.npy", mmap_mode="r")[:, :args.bank_decoys].copy())
         bank_valid = torch.from_numpy(np.load(INTERIM_DIR / "isomer_bank_valid.npy")[:, :args.bank_decoys].copy())
         log.info("isomer bank %s, %.1f%% slots valid", tuple(bank.shape), 100 * bank_valid.float().mean().item())
     model = (PeakTransformer if args.arch == "transformer" else DualHeadMLP)(**arch_kwargs).to(dev)
     log.info("%s: %.1fM parameters", args.arch, sum(q.numel() for q in model.parameters()) / 1e6)
-    senc = StructureEncoder(dim=args.dim).to(dev)
+    senc = StructureEncoder(n_bits=n_bits, dim=args.dim).to(dev)
     params = list(model.parameters()) + list(senc.parameters())
     opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=1e-4)
     steps = len(tr) // args.batch
@@ -187,7 +192,8 @@ def main() -> None:
         history.append(rec)
         log.info(json.dumps(rec))
         ckpt = {"state": model.state_dict(), "struct_state": senc.state_dict(), "hidden": args.hidden, "dim": args.dim,
-                "arch": args.arch, "arch_kwargs": arch_kwargs}
+                "arch": args.arch, "arch_kwargs": arch_kwargs,
+                "n_bits": n_bits, "fp_kind": args.fp_kind}
         MODELS.mkdir(exist_ok=True)
         if args.save_every:
             torch.save(ckpt, MODELS / f"{args.name}_e{epoch}.pt")

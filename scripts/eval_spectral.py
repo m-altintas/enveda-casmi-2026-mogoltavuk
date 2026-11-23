@@ -46,15 +46,17 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("models", nargs="+")
     ap.add_argument("--holdout-mols", type=int, default=None, help="subsample holdout molecules")
+    ap.add_argument("--fp-kind", choices=("morgan", "mfp"), default="morgan", help="candidate fingerprints the models use")
     ap.add_argument("--within-formula", action="store_true", help="also score within the answer's formula")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    sets = [load_candidate_set("np_examples", RESULTS, SPLITS),
-            load_candidate_set("holdout_2000_s0", RESULTS, SPLITS, max_mols=args.holdout_mols)]
+    kw = dict(fp_kind=args.fp_kind)
+    sets = [load_candidate_set("np_examples", RESULTS, SPLITS, **kw),
+            load_candidate_set("holdout_2000_s0", RESULTS, SPLITS, max_mols=args.holdout_mols, **kw)]
     if args.within_formula:
-        sets += [load_candidate_set("np_examples", RESULTS, SPLITS, within_formula=True),
-                 load_candidate_set("holdout_2000_s0", RESULTS, SPLITS, max_mols=args.holdout_mols, within_formula=True)]
+        sets += [load_candidate_set("np_examples", RESULTS, SPLITS, within_formula=True, **kw),
+                 load_candidate_set("holdout_2000_s0", RESULTS, SPLITS, max_mols=args.holdout_mols, within_formula=True, **kw)]
     for cs in sets:
         log.info("%s: %d molecules, %d candidates, %d query spectra", cs.name, len(cs.mols), len(cs.packed),
                  len(cs.query_rows))

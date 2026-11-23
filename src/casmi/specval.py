@@ -23,7 +23,6 @@ from typing import Callable
 import numpy as np
 import torch
 
-from casmi.fingerprints import N_BITS
 
 
 @dataclass(frozen=True)
@@ -35,7 +34,7 @@ class CandidateSet:
     query_mol: np.ndarray  # molecule id of each query row
     mols: np.ndarray  # molecule ids with an answer among the candidates, sorted
     offsets: np.ndarray  # (len(mols) + 1,) block boundaries into `packed`
-    packed: np.ndarray  # (n_cand, N_BITS / 8) uint8
+    packed: np.ndarray  # (n_cand, n_bits / 8) uint8
     answer: np.ndarray  # (len(mols),) index of the answer inside its block
 
 
@@ -59,8 +58,10 @@ def same_formula_mask(molecule_id: np.ndarray, mass_err_ppm: np.ndarray, hit: np
 
 
 def load_candidate_set(name: str, results, splits_dir, max_mols: int | None = None, seed: int = 0,
-                       within_formula: bool = False) -> CandidateSet:
-    """Build a CandidateSet from results/table_<name>_S2.parquet and results/candfp_<name>*.npy."""
+                       within_formula: bool = False, fp_kind: str = "morgan") -> CandidateSet:
+    """Build a CandidateSet from results/table_<name>_S2.parquet and results/candfp_<name>*.npy.
+
+    fp_kind "mfp" reads the casmi.multifp bits (results/candmfp_<name>.npy, same key order)."""
     import pandas as pd
 
     from casmi.splits import KEY, Split
@@ -80,7 +81,8 @@ def load_candidate_set(name: str, results, splits_dir, max_mols: int | None = No
     fp_row = np.minimum(np.searchsorted(keys, t["sid"].to_numpy()), len(keys) - 1)
     if not (keys[fp_row] == t["sid"].to_numpy()).all():
         raise ValueError(f"{name}: candidate fingerprints are stale; rerun build_candidate_fps.py")
-    packed = np.ascontiguousarray(np.load(results / f"candfp_{name}.npy", mmap_mode="r")[np.sort(fp_row)])
+    prefix = {"morgan": "candfp", "mfp": "candmfp"}[fp_kind]
+    packed = np.ascontiguousarray(np.load(results / f"{prefix}_{name}.npy", mmap_mode="r")[np.sort(fp_row)])
     order = np.argsort(fp_row, kind="stable")
     inv = np.empty_like(order)
     inv[order] = np.arange(len(order))
@@ -150,6 +152,6 @@ def evaluate(cs: CandidateSet, model: torch.nn.Module, senc: torch.nn.Module,
 
 
 def _unpack(packed: torch.Tensor) -> torch.Tensor:
-    """(n, N_BITS/8) uint8 -> (n, N_BITS) float32 bits, MSB first like np.unpackbits."""
+    """(n, B) uint8 -> (n, 8B) float32 bits, MSB first like np.unpackbits (any fingerprint kind)."""
     shifts = torch.arange(7, -1, -1, device=packed.device, dtype=torch.uint8)
-    return ((packed[:, :, None] >> shifts) & 1).reshape(len(packed), -1)[:, :N_BITS].float()
+    return ((packed[:, :, None] >> shifts) & 1).reshape(len(packed), -1).float()

@@ -86,3 +86,14 @@ def test_pick_negatives_empty_window():
     idx = pick_negatives(np.array([], dtype=str), np.array([]), exclude=set(), k=4, top=10,
                          rng=np.random.default_rng(0))
     assert len(idx) == 0
+
+
+def test_load_dual_restores_bit_width(tmp_path):
+    from casmi.contrastive import load_dual
+
+    m, s = DualHeadMLP(hidden=32, dim=16, n_bits=72), StructureEncoder(n_bits=72, dim=16)
+    ckpt = {"state": m.state_dict(), "struct_state": s.state_dict(), "hidden": 32, "dim": 16, "arch": "mlp",
+            "n_bits": 72, "fp_kind": "mfp"}
+    torch.save(ckpt, tmp_path / "m.pt")
+    m2, s2 = load_dual(tmp_path / "m.pt", torch.device("cpu"))
+    assert m2.fp_head.out_features == 72 and s2.net[0].in_features == 72
