@@ -1,0 +1,159 @@
+# Plan: closing the gap to the public core (0.323 → 0.465 / 0.498)
+
+Date: 2026-11-23. Branch for item 1: `exp/fpnet-multibit`. Basis: `docs/research/2026-11-22-frozen-core-gap.md`
+(gap analysis), `docs/research/2026-11-22-new-public-notebooks.md` (overlays), and the tests run since
+(`docs/reports/2026-11-22-cheap-gap-tests.md`, `2026-11-23-glacier-formula-reorder.md`, fpdual_iso in
+`results/leaderboard.md`).
+
+## Starting point
+
+- Best public LB 0.323 (fragment weight 0.6; fpdual_iso ties it and is better on calibrated CV, 0.316 → 0.323).
+- Without documentation features our pipeline scores 0.295; the public core's documentation-free
+  Engine 2 alone scores 0.341, and the core without its documentation terms is estimated at 0.43-0.44.
+  The gap is therefore mainly spectral and structural evidence, not documentation.
+- Already tested without gain: logit-sum scoring for our models, pool-first layout (LB 0.284), RRF with
+  the doc-free ranker (neutral), peak transformer (±0). GLACIER within formula: about +0.004.
+
+## Working principle: three gates per component
+
+To keep every component interpretable, nothing is built as an opaque bundle.
+
+1. **Standalone measurement** with the component's own metric (`casmi.specval` for spectrum models;
+   single-feature S1/S2 MRR for library and analog evidence).
+2. **Feature in the existing ranker**, one factor at a time, with an ablation table (old / new / both) on
+   the calibrated CV (`calibrate_cv.py`, `eval_spectrum_swap.py`) and paired bootstrap CIs.
+3. **Leaderboard probe** only when gate 2 shows a CI above zero.
+
+The documentation-free second engine (item 4) is assembled only from components that have passed
+gates 1 and 2 individually.
+
+## Priority order
+
+| Order | Item | Resource | Estimate |
+|---|---|---|---|
+| 1 | Item 1 gates (1.1-1.3, 1.10 dry run) + item 3.0 audit | local CPU, Kaggle (no submit), RunPod | 2-3 days |
+| 2 | Item 1 full (1.4-1.11) | RunPod (≤ $1/h pods) | 3-4 days |
+| 3 | Item 2 | local CPU | 2-3 days |
+| 4 | Item 3 (3.1-3.4) | local CPU, RunPod CPU if RAM-bound | 2-3 days |
+| 5 | Item 4: second engine + RRF | local CPU | 1-2 days |
+| fill | Items 5 and 7 (cheap parts) while GPU jobs run | local CPU | hours each |
+| last | Item 6, rest of item 7 | — | only if time remains |
+
+Final submission deadline 2026-12-14; each item closes with its own probe, so partial completion still
+leaves measured gains on `main`.
+
+## Item 1: FPNet-class spectrum model (prioritised)
+
+Goal: a stronger spectrum-to-structure model. Earlier attempts (fpdual_v2_e4, peak transformer) did not
+reach the LB; the differences to FPNet are therefore added and measured one at a time.
+
+| # | Step | Verification |
+|---|---|---|
+| 1.1 | Target fingerprint: Morgan r2 4096 + Morgan r3 4096 + RDKit path-6 2048 + MACCS; keep ~7k bits by frequency over train structures | bit frequency and collision statistics; time to compute for 1.9M candidates |
+| 1.2 | Regenerate CV candidate fingerprints (`candfp_*`, currently 2048-bit Morgan) for the new target | sizes, runtime, spot checks against RDKit |
+| 1.3 | **Ablation A, target only:** current MLP input, new multi-fingerprint target, BCE | `specval` (Tanimoto and f·z) vs fpdual_v1 and fpdual_iso_e4 |
+| 1.4 | Input representation: exact m/z and neutral-loss tokens, √intensity, ≤ 8 peaks per 50 Da and ≤ 128 total, global token (precursor, CE, adduct, instrument, polarity) | featurizer unit tests (neutral loss, adduct indices, peak filtering) |
+| 1.5 | **Ablation B, architecture:** 6-layer transformer, same target as A | `specval` vs A: separates target and architecture effects |
+| 1.6 | Molecule aggregation: mean of per-spectrum logits and of per-polarity merged-spectrum logits | molecule-level `specval` vs plain mean |
+| 1.7 | Same-formula negative head (fpdual_iso recipe) as a separate on/off ablation | within-formula `specval` |
+| 1.8 | RunPod training: data once on a global volume, checkpoint per epoch, selection by `specval`, CV structures excluded | loss curves, per-epoch `specval`; cost estimate $3-8 |
+| 1.9 | Ranker features: f·z, its z-score, rank, gap to best | calibrated CV ablation: fpdual_iso / new model / both |
+| 1.10 | Kaggle path: candidate fingerprints for 1.9M rows and transformer inference on CPU | parity on a pseudo competition; runtime within 9 h |
+| 1.11 | Probe; then seed ensemble | gate 3 |
+
+Gates before the large training run:
+- **Runtime dry run (1.10 first):** random-weight transformer and 7k-bit candidate fingerprints in a
+  Kaggle CPU kernel, no submission. If over budget, redesign (fewer bits, smaller model, GPU notebook).
+- **Target ablation (1.3):** continue to the transformer if holdout `specval` improves clearly over
+  fpdual_iso (≈ +0.02); otherwise review before spending GPU time.
+
+Risks: spectral gains that the ranker does not use (fpdual_v2_e4: +0.06 spectral, −0.012 LB); the public
+FPNet panel score (0.512) is partly in-sample; CPU inference time on Kaggle.
+
+## Item 2: library and analog similarity
+
+Goal: replace the 1 Da binned cosine with 0.01 Da entropy similarity, a precursor-shifted variant and
+richer analog features (the main source of Engine 2's documentation-free 0.341).
+
+| # | Step | Verification |
+|---|---|---|
+| 2.1 | Survey existing implementations (e.g. `ms_entropy` / Flash Entropy): licence, offline install, speed | index and search time over 2.5M spectra on Kaggle CPU |
+| 2.2 | Entropy similarity with low-entropy weighting, precursor-shift (hybrid) variant | unit tests: self = 1, shifted copy high only for the shifted variant, agreement with the package |
+| 2.3 | Library features: max, mean and shifted max per candidate; reference mass from the formula | standalone S1 MRR, library score only, vs binned cosine |
+| 2.4 | Analog features: one representative per structure within ±200 Da (timsTOF first, then most peaks), top 200 analogs, Tanimoto·sim³ and ·sim⁶, per-polarity lists | standalone S2 MRR, analog score only, vs current `ana_*` |
+| 2.5 | Ranker retrain | calibrated CV ablation: old / new library / new library + analog / all |
+| 2.6 | Kaggle predictor | pseudo-competition parity, runtime and RAM |
+| 2.7 | Probe | gate 3 |
+
+Risks: entropy search time on Kaggle (fallback: restrict to mass windows); library gains help class 1
+(~17-21% of the test), analog gains class 2.
+
+## Item 3: ranker trained on simulated novelty
+
+Goal: teach the ranker what to trust with and without a library match, on a class mix like the test's.
+
+| # | Step | Verification |
+|---|---|---|
+| 3.0 | Audit: which rows, S1/S2 shares, splits and weights the current ranker is trained on | short written report (reading and measuring, no code) |
+| 3.1 | Simulation set: N train molecules outside the CV holdout (5-10k, NP-weighted, timsTOF where possible), each with a class-1-sim table (reference kept) and a class-2-sim table (reference removed), built with the existing feature code | leakage test (a molecule's own spectra never enter its library or analog features); same code path as S1/S2 |
+| 3.2 | Prior weights for class-1-sim vs class-2-sim rows (e.g. 0.3/0.7), a few values consistent with the calibrated class mix | calibrated CV on the holdout (disjoint from the simulation set), paired CI vs the current ranker |
+| 3.3 | Model type: LambdaRank vs binary classifier (the core uses HistGradientBoosting classifiers), single difference | same table, same measurement |
+| 3.4 | Probe | gate 3 |
+
+Item 3 is first run with today's features, so the effect of training data is measured separately from
+the feature effects of items 1 and 2.
+
+Risks: a simulation distribution unlike the test (enveda-180 is synthetic drug-like); feature generation
+is RAM-heavy on the 15 GB machine.
+
+## Item 4: documentation-free second engine and RRF
+
+Composition of validated parts only: a ranker without documentation features, using item 1's model,
+item 2's similarities and item 3's training rows. Public evidence: Engine 2 fusion +0.015 (FS 21),
+metric-identity fusion with ICE fallback +0.018 (FS 43), rank-2 insert +0.002.
+
+| # | Step | Verification |
+|---|---|---|
+| 4.1 | Train the documentation-free engine | standalone calibrated CV |
+| 4.2 | Error correlation with the main engine (molecules where exactly one engine has the answer in its top k) | diagnostic; explains whether RRF can help (our earlier RRF was neutral, likely because the doc-free ranker shared all other features) |
+| 4.3 | RRF over metric identities, `1/(3 + r1) + w/(3 + r2)`, weight sweep | calibrated CV |
+| 4.4 | Rank-2 insert of the second engine's leader, separately | calibrated CV |
+| 4.5 | Probe | gate 3 |
+
+## Item 5: rest of the forward-model path (fill work)
+
+Current: GLACIER within formula on [M+H]+ covered about half the molecules (≈ +0.004).
+
+| # | Step | Verification |
+|---|---|---|
+| 5.1 | Adduct-specific charge carriers in `casmi.fragments` (Na, K, NH4, formate, Cl) | fragment-rerank CV, low-doc band |
+| 5.2 | GLACIER proxies for molecules without [M+H]+ ([M+NH4]+ and [M−H2O+H]+ relabelled, peaks above the new precursor removed) | coverage and calibrated CV within formula |
+| 5.3 | Fallbacks: ICEBERG where GLACIER does not score; MetFrag gap term where neither does | calibrated CV |
+
+Order: 5.1 first (cheap, CPU). 5.2-5.3 depend on a fresh GLACIER/ICEBERG scoring run (local GPU or RunPod)
+and are reconsidered after item 1, since a better spectrum model changes the within-formula disorder.
+
+## Item 6: candidate universe (low priority)
+
+Public pool: train ∪ COCONUT (710k) plus ChEBI / LIPID MAPS (98k) and PubChemLite (386k); claimed value
++0.001 to +0.004. Our recall is not the bottleneck (cap loss 0.9%; 14,644 COCONUT structures missing,
+95% undocumented). Revisit only if a class-3 or pool-based channel needs it. Licences: download from the
+primary sources (COCONUT CC0, ChEBI and LIPID MAPS CC BY 4.0).
+
+## Item 7: overlays from 0.465 to 0.498 (after the core)
+
+| Overlay | Claimed LB | Note |
+|---|---|---|
+| External-library rank-1 overlay | +0.007 | needs a licence-clean external library (no NIST-derived records); fill work candidate |
+| APRIOR (adduct-pattern prior, ranks 2-25) | +0.003 | cheap; trained on train.parquet adduct patterns; rank 1 must stay untouched (rank-1 variant −0.039) |
+| UNIQ (one structure as rank 1 for one molecule) | +0.000 | tie; skip |
+| Network, FR, P5, neural RRF | ~+0.002 each | built on the public core's components; reconsider after item 4 |
+
+These are cheap rules whose value depends on the core underneath, so they are applied last; the
+external-library overlay and APRIOR can be tried earlier as fill work.
+
+## Results log
+
+| Date | Step | Result | Decision |
+|---|---|---|---|
+| | | | |
