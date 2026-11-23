@@ -156,4 +156,4 @@ external-library overlay and APRIOR can be tried earlier as fill work.
 
 | Date | Step | Result | Decision |
 |---|---|---|---|
-| | | | |
+| 2026-11-23 | 1.1 target | 10,407 raw bits; min freq 0.005 / max 0.99 keeps 6,921 (FPNet 6,930). Mean 637 on-bits per structure, 486 of them RDKit path (loss balance to check in 1.3). Same-formula structures with an identical fingerprint: 1.06% vs 1.81% for Morgan-2048. 641 structures/s per core → ~12-15 min for 1.9M candidates on 4 Kaggle cores. | keep 0.005 / 0.99; `results/mfp_target.json` |
