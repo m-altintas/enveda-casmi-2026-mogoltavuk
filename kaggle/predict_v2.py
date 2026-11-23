@@ -61,7 +61,7 @@ FP_FILE = os.environ.get("CASMI_FPMODEL", "fpmodel.pt")  # spectrum model shippe
 # Second stage: rerank each molecule's top candidates by fragment evidence (casmi.fragments); 0 disables.
 USE_FRAGMENTS = os.environ.get("CASMI_FRAGMENTS", "1") != "0"
 FRAG_BUDGET_S = int(os.environ.get("CASMI_FRAG_BUDGET_S", "5400"))  # notebook limit is 9 h; the rest takes ~15 min
-FRAG_W = float(os.environ.get("CASMI_FRAG_W", "0.3"))  # fragment rerank weight (casmi.fragments.FRAG_WEIGHT)
+FRAG_W = float(os.environ.get("CASMI_FRAG_W", "0.6"))  # fragment rerank weight (casmi.fragments.FRAG_WEIGHT)
 # Best-documented PubChem structures kept per molecule window (probes widen it for low-documented answers).
 PUBCHEM_CAP = int(os.environ.get("CASMI_CAP", str(CAP)))
 # Diagnostic probe: rank by PubChem documentation alone (no spectrum evidence, no fragment stage).
