@@ -48,3 +48,13 @@ def test_select_bits_by_frequency():
 def test_select_bits_rejects_bad_range():
     with pytest.raises(ValueError):
         select_bits(np.zeros((2, 3), dtype=np.uint8), min_freq=0.5, max_freq=0.1)
+
+
+def test_selected_packed_matches_full_bits():
+    from casmi.multifp import selected_packed
+
+    smiles = [CAFFEINE, "CCO", O_CRESOL, "bad"] * 3
+    idx = np.array([0, 5, 4096, 9000, N_RAW - 1])
+    expected = np.packbits(full_bits(smiles)[:, idx], axis=1)
+    assert np.array_equal(selected_packed(smiles, idx), expected)
+    assert np.array_equal(selected_packed(smiles, idx, n_jobs=2, chunk=5), expected)

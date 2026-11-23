@@ -51,3 +51,19 @@ def select_bits(bits: np.ndarray, min_freq: float, max_freq: float) -> np.ndarra
         raise ValueError(f"need 0 <= min_freq <= max_freq <= 1, got {min_freq}, {max_freq}")
     freq = bits.mean(axis=0)
     return np.flatnonzero((freq >= min_freq) & (freq <= max_freq))
+
+
+def _chunk_selected(smiles: list[str], idx: np.ndarray) -> np.ndarray:
+    return np.packbits(_chunk_bits(smiles)[:, idx], axis=1)
+
+
+def selected_packed(smiles: list[str], idx: np.ndarray, n_jobs: int = 1, chunk: int = 20000) -> np.ndarray:
+    """Packed bits of the selected columns `idx`, computed per worker chunk (low peak memory)."""
+    from functools import partial
+
+    smiles = list(smiles)
+    if n_jobs <= 1 or len(smiles) <= chunk:
+        return _chunk_selected(smiles, idx)
+    parts = [smiles[i : i + chunk] for i in range(0, len(smiles), chunk)]
+    with ProcessPoolExecutor(n_jobs) as ex:
+        return np.concatenate(list(ex.map(partial(_chunk_selected, idx=idx), parts)))
