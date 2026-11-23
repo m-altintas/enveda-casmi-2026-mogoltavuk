@@ -56,7 +56,7 @@ reach the LB; the differences to FPNet are therefore added and measured one at a
 | 1.5 | **Ablation B, architecture:** 6-layer transformer, same target as A | `specval` vs A: separates target and architecture effects |
 | 1.6 | Molecule aggregation: mean of per-spectrum logits and of per-polarity merged-spectrum logits | molecule-level `specval` vs plain mean |
 | 1.7 | Same-formula negative head (fpdual_iso recipe) as a separate on/off ablation | within-formula `specval` |
-| 1.8 | RunPod training: data once on a global volume, checkpoint per epoch, selection by `specval`, CV structures excluded | loss curves, per-epoch `specval`; cost estimate $3-8 |
+| 1.8 | RunPod training: data once on a global volume, checkpoint per epoch, selection by `specval`, CV structures and the item 3.1 simulation fold excluded | loss curves, per-epoch `specval`; cost estimate $3-8 |
 | 1.9 | Ranker features: f·z, its z-score, rank, gap to best | calibrated CV ablation: fpdual_iso / new model / both |
 | 1.10 | Kaggle path: candidate fingerprints for 1.9M rows and transformer inference on CPU | parity on a pseudo competition; runtime within 9 h |
 | 1.11 | Probe; then seed ensemble | gate 3 |
@@ -102,6 +102,20 @@ Goal: teach the ranker what to trust with and without a library match, on a clas
 
 Item 3 is first run with today's features, so the effect of training data is measured separately from
 the feature effects of items 1 and 2.
+
+**Audit result (3.0, 2026-11-23).** The ranker already trains on simulated novelty: each molecule enters
+twice, as S1 (library spectra withheld, class-1-sim) and S2 (all spectra withheld, class-2-sim), weighted
+0.2 / 0.8 (`train_ranker.py`, `MIX_S1`). Rows per molecule: the answer, library candidates, top 200 by
+documentation, top 200 by Tanimoto and 200 random others (`casmi.ranker.subsample`). Molecules whose
+answer is not among the candidates are dropped. The training set is small: about 2,000 molecules
+(np_examples 245 + holdout ~1,800 with the answer present), which also fits the earlier finding that more
+ranker capacity hurt S2. Item 3 is therefore re-scoped from "introduce simulation" to **"scale the
+simulation"** (3.1 with N ≈ 10k).
+
+**Dependency found:** molecules added to ranker training must be outside the spectrum model's training
+set, otherwise their spectral features are memorised and leak. The public core solves this with a
+fold-safe FPNet. Consequence for item 1.8: hold out a dedicated structure fold (the 3.1 simulation set)
+from spectrum-model training, alongside the CV structures already excluded.
 
 Risks: a simulation distribution unlike the test (enveda-180 is synthetic drug-like); feature generation
 is RAM-heavy on the 15 GB machine.
