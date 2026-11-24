@@ -48,6 +48,7 @@ def main() -> None:
     ap.add_argument("--analogs", action="store_true", help="join the analog-support features")
     ap.add_argument("--tag", default="", help="suffix for the output files")
     ap.add_argument("--leaves", type=int, default=PARAMS["num_leaves"], help="LightGBM num_leaves")
+    ap.add_argument("--seed", type=int, default=None, help="LightGBM seed (bagging, feature fraction); default: library default")
     ap.add_argument("--unweighted-only", action="store_true", help="skip the documentation-weighted runs")
     ap.add_argument("--dump-pool", action="store_true",
                     help="with --dump, also keep every pool candidate (train library or COCONUT) and a `pool` flag")
@@ -67,7 +68,7 @@ def main() -> None:
     ids = np.array(sorted(Split.load(ROOT / "data" / "splits" / f"{HOLD}.npz").truth))
     folds = fold_of(pd.Series(ids))
     rows, per_mol, oof = [], [], []
-    params = {**PARAMS, "num_leaves": args.leaves}
+    params = {**PARAMS, "num_leaves": args.leaves, **({"seed": args.seed} if args.seed is not None else {})}
     for weighted in ((False,) if args.unweighted_only else (False, True)):
         tg = target if weighted else None
         for k in (0, 1):
