@@ -49,6 +49,10 @@ def main() -> None:
     ap.add_argument("--tag", default="", help="suffix for the output files")
     ap.add_argument("--leaves", type=int, default=PARAMS["num_leaves"], help="LightGBM num_leaves")
     ap.add_argument("--seed", type=int, default=None, help="LightGBM seed (bagging, feature fraction); default: library default")
+    ap.add_argument("--seeds", type=int, nargs="+", default=None,
+                    help="bag rankers over these LightGBM seeds (mean of scores); overrides --seed")
+    ap.add_argument("--extra-train", nargs="*", default=[],
+                    help="simulation splits whose results/trainframe_<model>_<split>.parquet rows join every fold's training")
     ap.add_argument("--unweighted-only", action="store_true", help="skip the documentation-weighted runs")
     ap.add_argument("--dump-pool", action="store_true",
                     help="with --dump, also keep every pool candidate (train library or COCONUT) and a `pool` flag")
@@ -67,6 +71,10 @@ def main() -> None:
     log.info("%d features (dropped prefixes: %s)", len(feats), args.drop or "none")
     ids = np.array(sorted(Split.load(ROOT / "data" / "splits" / f"{HOLD}.npz").truth))
     folds = fold_of(pd.Series(ids))
+    extra = [pd.read_parquet(ROOT / "results" / f"trainframe_{args.model}_{n}.parquet").assign(src=f"sim{i}")
+             for i, n in enumerate(args.extra_train)]
+    if extra:
+        log.info("extra training rows: %d from %d simulation splits", sum(map(len, extra)), len(extra))
     rows, per_mol, oof = [], [], []
     params = {**PARAMS, "num_leaves": args.leaves, **({"seed": args.seed} if args.seed is not None else {})}
     for weighted in ((False,) if args.unweighted_only else (False, True)):
@@ -77,14 +85,17 @@ def main() -> None:
             tr = pd.concat([
                 training_frame({(NP, s): tables[NP, s] for s in ("S1", "S2")}, NP, tg, mw).assign(src="np"),
                 training_frame({(HOLD, s): sub[s] for s in ("S1", "S2")}, HOLD, tg, mw).assign(src="ho"),
+                *extra,
             ])
             tr = tr.assign(group=tr["src"] + "/" + tr["group"]).sort_values("group", kind="stable")
             ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],
                              group=tr.groupby("group", sort=False).size().to_numpy())
-            booster = lgb.train(params, ds, num_boost_round=args.rounds)
+            seeds = args.seeds or [params.get("seed")]
+            boosters = [lgb.train({**params, **({"seed": sd} if sd is not None else {})}, ds,
+                                  num_boost_round=args.rounds) for sd in seeds]
             for s in ("S1", "S2"):
                 t = tables[HOLD, s][tables[HOLD, s]["molecule_id"].isin(test_ids)].reset_index(drop=True)
-                base = booster.predict(t[feats])
+                base = np.mean([b.predict(t[feats]) for b in boosters], axis=0)
                 if args.dump and not weighted:
                     d = t[["molecule_id", "ik14", "part", "row", "lib_key", "lib_smiles", "hit"]].assign(score=base)
                     top = d.groupby("molecule_id")["score"].rank(ascending=False, method="first") <= OOF_TOP
