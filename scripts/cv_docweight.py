@@ -53,6 +53,8 @@ def main() -> None:
                     help="bag rankers over these LightGBM seeds (mean of scores); overrides --seed")
     ap.add_argument("--extra-train", nargs="*", default=[],
                     help="simulation splits whose results/trainframe_<model>_<split>.parquet rows join every fold's training")
+    ap.add_argument("--test-model", default=None,
+                    help="score the held-out fold with this spectrum model's features (training keeps --model)")
     ap.add_argument("--unweighted-only", action="store_true", help="skip the documentation-weighted runs")
     ap.add_argument("--dump-pool", action="store_true",
                     help="with --dump, also keep every pool candidate (train library or COCONUT) and a `pool` flag")
@@ -67,6 +69,8 @@ def main() -> None:
     target = np.load(ROOT / "data" / "interim" / "doc_target.npz")
     mw = calibration_weights(args.calib_beta) if args.calib_beta is not None else None
     tables = {(n, s): load(n, s, args.model, args.analogs) for n in (HOLD, NP) for s in ("S1", "S2")}
+    test_tables = ({s: load(HOLD, s, args.test_model, args.analogs) for s in ("S1", "S2")} if args.test_model
+                   else {s: tables[HOLD, s] for s in ("S1", "S2")})
     feats = [f for f in select_features(tables[NP, "S2"]) if not f.startswith(tuple(args.drop))]
     log.info("%d features (dropped prefixes: %s)", len(feats), args.drop or "none")
     ids = np.array(sorted(Split.load(ROOT / "data" / "splits" / f"{HOLD}.npz").truth))
@@ -94,7 +98,7 @@ def main() -> None:
             boosters = [lgb.train({**params, **({"seed": sd} if sd is not None else {})}, ds,
                                   num_boost_round=args.rounds) for sd in seeds]
             for s in ("S1", "S2"):
-                t = tables[HOLD, s][tables[HOLD, s]["molecule_id"].isin(test_ids)].reset_index(drop=True)
+                t = test_tables[s][test_tables[s]["molecule_id"].isin(test_ids)].reset_index(drop=True)
                 base = np.mean([b.predict(t[feats]) for b in boosters], axis=0)
                 if args.dump and not weighted:
                     d = t[["molecule_id", "ik14", "part", "row", "lib_key", "lib_smiles", "hit"]].assign(score=base)
