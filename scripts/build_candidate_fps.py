@@ -3,6 +3,9 @@
 Structures are keyed `pc:<row>`, `delta_pc:<row>`, `growth_pc:<row>` (PubChem rows) or
 `lib:<ik14c>` (library-only structures). Writes results/candfp_<split>_keys.npy (unicode) and
 results/candfp_<split>.npy (packed bits, row-aligned).
+
+With `--multifp`, writes results/candmfp_<split>.npy instead: the casmi.multifp target columns
+(data/interim/mfp_bits.npy), row-aligned with the existing candfp_<split>_keys.npy.
 """
 
 import logging
@@ -12,8 +15,9 @@ import sys
 import numpy as np
 import pandas as pd
 
-from casmi.data import CANONICAL_KEYS, ROOT
+from casmi.data import CANONICAL_KEYS, INTERIM_DIR, ROOT
 from casmi.fingerprints import morgan_packed
+from casmi.multifp import selected_packed
 from casmi.pubchem import CandidateDB
 
 log = logging.getLogger(__name__)
@@ -32,7 +36,9 @@ def main() -> None:
     parts = {p.name: p for p in db.parts}
     lib_smiles = pd.read_parquet(CANONICAL_KEYS).drop_duplicates("ik14c").set_index("ik14c")["normalized_smiles"]
     jobs = max(1, (os.cpu_count() or 2) - 2)
-    for name in sys.argv[1:] or ("np_examples", "holdout_2000_s0"):
+    multifp = "--multifp" in sys.argv
+    names = [a for a in sys.argv[1:] if not a.startswith("--")]
+    for name in names or ("np_examples", "holdout_2000_s0"):
         ids = pd.concat([structure_ids(pd.read_parquet(RESULTS / f"table_{name}_{s}.parquet")) for s in ("S1", "S2")])
         ids = np.unique(ids.to_numpy().astype(str))
         smiles = []
@@ -40,11 +46,19 @@ def main() -> None:
             src, key = sid.split(":", 1)
             smiles.append(lib_smiles.get(key) if src == "lib" else parts[src].smiles_of([int(key)])[0])
         log.info("%s: %d structures, decoding done", name, len(ids))
-        packed = morgan_packed(smiles, n_jobs=jobs)
+        if multifp:
+            if not np.array_equal(np.load(RESULTS / f"candfp_{name}_keys.npy"), ids):
+                raise RuntimeError(f"candfp_{name}_keys.npy is stale: rebuild the Morgan fingerprints first")
+            packed = selected_packed(smiles, np.load(INTERIM_DIR / "mfp_bits.npy"), n_jobs=jobs)
+        else:
+            packed = morgan_packed(smiles, n_jobs=jobs)
         del smiles
         log.info("%s: empty fingerprints %d", name, int((packed.sum(1) == 0).sum()))
-        np.save(RESULTS / f"candfp_{name}_keys.npy", ids)
-        np.save(RESULTS / f"candfp_{name}.npy", packed)
+        if multifp:
+            np.save(RESULTS / f"candmfp_{name}.npy", packed)
+        else:
+            np.save(RESULTS / f"candfp_{name}_keys.npy", ids)
+            np.save(RESULTS / f"candfp_{name}.npy", packed)
 
 
 if __name__ == "__main__":

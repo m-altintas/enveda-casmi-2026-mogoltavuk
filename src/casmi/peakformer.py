@@ -78,6 +78,6 @@ def load_peakformer(path, device: torch.device):
     ckpt = torch.load(path, map_location=device)
     model = PeakTransformer(**ckpt["arch_kwargs"]).to(device).eval()
     model.load_state_dict(ckpt["state"])
-    senc = StructureEncoder(dim=ckpt["dim"]).to(device).eval()
+    senc = StructureEncoder(n_bits=ckpt.get("n_bits", N_BITS), dim=ckpt["dim"]).to(device).eval()
     senc.load_state_dict(ckpt["struct_state"])
     return model, senc

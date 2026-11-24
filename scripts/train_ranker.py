@@ -92,6 +92,8 @@ def main() -> None:
     ap.add_argument("--calib-beta", type=float, default=None,
                     help="weight training molecules by casmi.calibration tilt weights with this beta")
     ap.add_argument("--drop", nargs="*", default=[], help="feature name prefixes to leave out (e.g. lsid lpmid pop)")
+    ap.add_argument("--seeds", type=int, nargs="+", default=None,
+                    help="deployment models with these LightGBM seeds, saved as ranker_<tag>_all_s<seed>.txt")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     target = np.load(ROOT / "data" / "interim" / "doc_target.npz") if args.docweight else None
@@ -125,6 +127,9 @@ def main() -> None:
     ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],
                      group=tr.groupby("group", sort=False).size().to_numpy())
     lgb.train(PARAMS, ds, num_boost_round=args.rounds).save_model(str(MODELS / f"ranker_{args.tag}_all.txt"))
+    for sd in args.seeds or []:
+        lgb.train({**PARAMS, "seed": sd}, ds, num_boost_round=args.rounds).save_model(
+            str(MODELS / f"ranker_{args.tag}_all_s{sd}.txt"))
     (RESULTS / f"ranker_{args.tag}.json").write_text(json.dumps(report, indent=2))
 
 

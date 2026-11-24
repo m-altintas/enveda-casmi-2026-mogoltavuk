@@ -1,0 +1,61 @@
+{
+ "summary": [
+  {
+   "bucket": "doc rank 1",
+   "n": 442,
+   "pop": 0.9955,
+   "emb_v1nodoc": 0.2559,
+   "emb_mfpnodoc": 0.345,
+   "ranker_v1nodoc": 0.6925,
+   "ranker_mfpnodoc": 0.7099,
+   "d_emb": 0.089,
+   "d_ranker": 0.0174
+  },
+  {
+   "bucket": "2-10",
+   "n": 553,
+   "pop": 0.2988,
+   "emb_v1nodoc": 0.2476,
+   "emb_mfpnodoc": 0.3027,
+   "ranker_v1nodoc": 0.5128,
+   "ranker_mfpnodoc": 0.5336,
+   "d_emb": 0.055,
+   "d_ranker": 0.0208
+  },
+  {
+   "bucket": "11-100",
+   "n": 441,
+   "pop": 0.0262,
+   "emb_v1nodoc": 0.2352,
+   "emb_mfpnodoc": 0.3208,
+   "ranker_v1nodoc": 0.4147,
+   "ranker_mfpnodoc": 0.4488,
+   "d_emb": 0.0856,
+   "d_ranker": 0.0341
+  },
+  {
+   "bucket": ">100 or outside",
+   "n": 564,
+   "pop": 0.0,
+   "emb_v1nodoc": 0.1002,
+   "emb_mfpnodoc": 0.1536,
+   "ranker_v1nodoc": 0.1894,
+   "ranker_mfpnodoc": 0.2076,
+   "d_emb": 0.0534,
+   "d_ranker": 0.0183
+  },
+  {
+   "bucket": "all",
+   "n": 2000,
+   "pop": 0.3084,
+   "emb_v1nodoc": 0.2052,
+   "emb_mfpnodoc": 0.274,
+   "ranker_v1nodoc": 0.4397,
+   "ranker_mfpnodoc": 0.4619,
+   "d_emb": 0.0688,
+   "d_ranker": 0.0223
+  }
+ ],
+ "lost": 72,
+ "lost_more_documented": 0.3611111111111111
+}

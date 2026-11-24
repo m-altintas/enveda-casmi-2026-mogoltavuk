@@ -45,6 +45,7 @@ def main() -> None:
         shutil.copy(ROOT / "models" / f"{stem}.txt", out / f"{stem}.txt")
     for stem in args.extra_models:
         shutil.copy(ROOT / "models" / f"{stem}.pt", out / f"{stem}.pt")
+    shutil.copy(ROOT / "data" / "interim" / "mfp_bits.npy", out / "mfp_bits.npy")  # casmi.multifp columns
     if args.fp_model != "none":
         shutil.copy(ROOT / "models" / f"{args.fp_model}.pt", out / "fpmodel.pt")
     meta = {"title": "casmi-mogoltavuk-code", "id": SLUG, "licenses": [{"name": "other"}]}

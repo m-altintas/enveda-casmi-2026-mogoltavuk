@@ -1,0 +1,22 @@
+{
+ "structures": 274195,
+ "raw_columns": 10407,
+ "min_freq": 0.005,
+ "max_freq": 0.99,
+ "selected_columns": 6921,
+ "columns_per_min_freq": {
+  "0.0": 10407,
+  "1e-05": 10395,
+  "0.0001": 10393,
+  "0.0003": 10384,
+  "0.001": 10122,
+  "0.01": 4156
+ },
+ "mean_on_bits_selected": 636.9418,
+ "isomer_unresolved_share": {
+  "multifp_raw": 0.010588757515838747,
+  "multifp_selected": 0.010588757515838747,
+  "morgan2048": 0.01811871998708688
+ },
+ "structures_in_multi_formula_groups": 247810
+}

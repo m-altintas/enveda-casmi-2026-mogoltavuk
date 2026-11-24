@@ -20,7 +20,6 @@ import torch.nn.functional as F
 
 from casmi.chem import neutral_mass
 from casmi.data import INTERIM_DIR, PEAKS_INT, PEAKS_MZ, ROOT, load_train_meta
-from casmi.fingerprints import N_BITS
 from casmi.fpmodel import FingerprintMLP, adduct_index, featurize
 from casmi.splits import KEY, Split
 
@@ -33,7 +32,7 @@ SHIFTS = torch.arange(7, -1, -1, dtype=torch.uint8)
 def unpack(packed: torch.Tensor) -> torch.Tensor:
     """np.packbits rows (big-endian bit order) -> float bit matrix."""
     bits = (packed[:, :, None] >> SHIFTS.to(packed.device)) & 1
-    return bits.reshape(packed.shape[0], -1)[:, :N_BITS].float()
+    return bits.reshape(packed.shape[0], -1).float()  # full packed width (2048 Morgan or multifp)
 
 
 def soft_tanimoto(p: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
@@ -41,12 +40,13 @@ def soft_tanimoto(p: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
     return inter / (p.sum(1) + y.sum(1) - inter).clamp(min=1e-6)
 
 
-def load_rows():
+def load_rows(extra_splits: tuple[str, ...] = ()):
+    """Train rows outside the CV splits and `extra_splits` (e.g. the item 3 simulation shards)."""
     meta = load_train_meta()
     fp_keys = pd.read_parquet(INTERIM_DIR / "train_fp_keys.parquet")
     fp_row = pd.Series(np.arange(len(fp_keys)), index=fp_keys["ik14c"])
     excluded = set()
-    for name in ("np_examples", "holdout_2000_s0"):
+    for name in ("np_examples", "holdout_2000_s0", *extra_splits):
         excluded |= Split.load(SPLITS / f"{name}.npz").query_keys
     keep = meta[KEY].notna() & ~meta[KEY].isin(excluded)
     rows = np.flatnonzero(keep.to_numpy())

@@ -15,6 +15,9 @@
 | 2026-11-21 | casmi-mogoltavuk-probe (v4) | probe: PubChem cap 20,000 | - | - | 0.317 |
 | 2026-11-21 | casmi-mogoltavuk-probe (v5) | probe: pool-first layout, PubChem-only at slots 2,4,6,8,10 (tag sub/2026-11-21-pool-first); calibrated CV 0.287 | - | - | 0.284 |
 | 2026-11-22 | casmi-mogoltavuk-probe (v6) | probe: fpdual_v2_e4 + its ranker (tag sub/2026-11-22-fpdual-v2e4); calibrated CV 0.317 | - | - | 0.305 |
+| 2026-11-23 | casmi-mogoltavuk-probe (v7) | fragment rerank weight 0.6 (tag sub/2026-11-23-frag-w06) | - | - | 0.323 |
+| 2026-11-23 | casmi-mogoltavuk-probe (v8) | probe: fpdual_iso_e4 (same-formula PubChem negatives, 5 epochs on RunPod) + its ranker, frag w 0.6 (tag sub/2026-11-23-fpdual-iso); calibrated CV 0.323 vs 0.316 | - | - | 0.323 |
+| 2026-11-24 | casmi-mogoltavuk-probe (v9) | fpdual_mfp_e4 (multifp target) + 5-seed LightGBM ranker bag, frag w 0.6 (tag sub/2026-11-24-mfp-bag); calibrated CV 0.330 | - | - | 0.331 |
 
 Probe reading: library search scores ~0 on novelty classes 2-3, so LB ≈ p(class 1) × S1 score
 → class 1 ≈ 0.154 / 0.91 ≈ 17% (≈ 21% using the holdout). ~80% of the test is class 2-3.

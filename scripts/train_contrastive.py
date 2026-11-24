@@ -9,6 +9,10 @@ also runs the test-like validation of casmi.specval (answer MRR among the np_exa
 PubChem candidates); --select spec (default) keeps the checkpoint with the best mean of those MRRs,
 because isomer top-1 did not predict pipeline gains.
 
+`--bank-decoys N` adds N same-formula PubChem negatives per spectrum from
+data/interim/isomer_bank.npy (scripts/build_isomer_bank.py) to the training-structure decoys.
+`--select wf` keeps the checkpoint with the best mean within-formula MRR (`<split>_wf` sets).
+
 Writes models/<name>.pt (state, structure encoder, sizes) and models/<name>.json.
 """
 
@@ -75,8 +79,13 @@ def main() -> None:
     p.add_argument("--d-model", type=int, default=256, help="transformer width")
     p.add_argument("--layers", type=int, default=4, help="transformer layers")
     p.add_argument("--heads", type=int, default=8, help="transformer heads")
-    p.add_argument("--select", choices=("spec", "isomer"), default="spec",
+    p.add_argument("--bank-decoys", type=int, default=0, help="same-formula PubChem negatives per spectrum")
+    p.add_argument("--select", choices=("spec", "isomer", "wf"), default="spec",
                    help="checkpoint selection: test-like candidate MRR (casmi.specval) or isomer top-1")
+    p.add_argument("--fp-kind", choices=("morgan", "mfp"), default="morgan",
+                   help="structure fingerprint: 2048-bit Morgan or the casmi.multifp target (train_mfp.npy)")
+    p.add_argument("--exclude-splits", nargs="*", default=[],
+                   help="more split names (data/splits) whose structures are kept out of training")
     p.add_argument("--save-every", action="store_true", help="also keep models/<name>_e<epoch>.pt for each epoch")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -85,7 +94,7 @@ def main() -> None:
     gen = torch.Generator().manual_seed(args.seed)
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    meta, rows, fp_row = load_rows()
+    meta, rows, fp_row = load_rows(tuple(args.exclude_splits))
     keys = meta[KEY].to_numpy()[rows]
     uniq = np.unique(keys)
     val_keys = set(rng.choice(uniq, size=len(uniq) // 50, replace=False))
@@ -105,7 +114,8 @@ def main() -> None:
     it = torch.from_numpy(np.load(PEAKS_INT).astype(np.float16)).to(dev)
     prec_t, adduct_t, mass_t = (torch.from_numpy(a).to(dev) for a in (prec, adduct, mass))
     target_t = torch.from_numpy(target).to(dev)
-    fps = torch.from_numpy(np.load(INTERIM_DIR / "train_fp.npy")).to(dev)
+    fps = torch.from_numpy(np.load(INTERIM_DIR / {"morgan": "train_fp.npy", "mfp": "train_mfp.npy"}[args.fp_kind])).to(dev)
+    n_bits = fps.shape[1] * 8
     pool_rows_t, pool_pos_t = torch.from_numpy(pool_rows).to(dev), torch.from_numpy(pool_pos).to(dev)
     lo_t, hi_t = torch.from_numpy(lo).to(dev), torch.from_numpy(hi).to(dev)
 
@@ -125,12 +135,19 @@ def main() -> None:
         idx, valid = sample_decoys(lo_t[pos_c], hi_t[pos_c], pos_c, k, gen)
         return pool_rows_t[idx], valid & has[:, None]
 
-    arch_kwargs = (dict(d_model=args.d_model, layers=args.layers, heads=args.heads, dim=args.dim)
-                   if args.arch == "transformer" else dict(hidden=args.hidden, dim=args.dim))
-    spec_sets = [load_candidate_set(n, ROOT / "results", ROOT / "data" / "splits") for n in ("np_examples", "holdout_2000_s0")]
+    arch_kwargs = (dict(d_model=args.d_model, layers=args.layers, heads=args.heads, dim=args.dim, n_bits=n_bits)
+                   if args.arch == "transformer" else dict(hidden=args.hidden, dim=args.dim, n_bits=n_bits))
+    spec_sets = [load_candidate_set(n, ROOT / "results", ROOT / "data" / "splits", within_formula=wf, fp_kind=args.fp_kind)
+                 for wf in (False, True) for n in ("np_examples", "holdout_2000_s0")]
+    if args.bank_decoys and args.fp_kind != "morgan":
+        raise SystemExit("the isomer bank holds Morgan bits; rebuild it for --fp-kind mfp first")
+    if args.bank_decoys:
+        bank = torch.from_numpy(np.load(INTERIM_DIR / "isomer_bank.npy", mmap_mode="r")[:, :args.bank_decoys].copy())
+        bank_valid = torch.from_numpy(np.load(INTERIM_DIR / "isomer_bank_valid.npy")[:, :args.bank_decoys].copy())
+        log.info("isomer bank %s, %.1f%% slots valid", tuple(bank.shape), 100 * bank_valid.float().mean().item())
     model = (PeakTransformer if args.arch == "transformer" else DualHeadMLP)(**arch_kwargs).to(dev)
     log.info("%s: %.1fM parameters", args.arch, sum(q.numel() for q in model.parameters()) / 1e6)
-    senc = StructureEncoder(dim=args.dim).to(dev)
+    senc = StructureEncoder(n_bits=n_bits, dim=args.dim).to(dev)
     params = list(model.parameters()) + list(senc.parameters())
     opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=1e-4)
     steps = len(tr) // args.batch
@@ -149,7 +166,13 @@ def main() -> None:
                 logits, z = model(*x)
                 bce = F.binary_cross_entropy_with_logits(logits, unpack(fps[tgt]))
                 z_pos = senc(unpack(fps[tgt]))
-                z_dec = senc(unpack(fps[dec_rows.reshape(-1)])).reshape(len(tgt), args.decoys, -1)
+                dec_bits = unpack(fps[dec_rows.reshape(-1)]).reshape(len(tgt), args.decoys, -1)
+                if args.bank_decoys:
+                    t_cpu = tgt.cpu()
+                    bank_bits = unpack(bank[t_cpu].to(dev).reshape(-1, bank.shape[2])).reshape(len(tgt), args.bank_decoys, -1)
+                    dec_bits = torch.cat([dec_bits, bank_bits], dim=1)
+                    valid = torch.cat([valid, bank_valid[t_cpu].to(dev)], dim=1)
+                z_dec = senc(dec_bits.reshape(-1, dec_bits.shape[2])).reshape(len(tgt), dec_bits.shape[1], -1)
                 nce = info_nce(z.float(), z_pos.float(), z_dec.float(), valid, args.temp,
                                same=tgt[:, None] == tgt[None, :])
                 loss = bce + args.nce_weight * nce
@@ -166,15 +189,17 @@ def main() -> None:
                **evaluate(model, senc, inputs, decoys, fps, va, args.val_decoys),
                **{k: v for cs in spec_sets for k, v in spec_evaluate(cs, model, senc, lambda r: inputs(r)[0], dev).items()},
                "minutes": round((time.time() - start) / 60, 1)}
-        rec["spec_score"] = float(np.mean([rec[f"{cs.name}_{k}_mrr"] for cs in spec_sets for k in ("emb", "tani")]))
+        rec["spec_score"] = float(np.mean([rec[f"{cs.name}_{k}_mrr"] for cs in spec_sets[:2] for k in ("emb", "tani")]))
+        rec["wf_score"] = float(np.mean([rec[f"{cs.name}_{k}_mrr"] for cs in spec_sets[2:] for k in ("emb", "tani")]))
         history.append(rec)
         log.info(json.dumps(rec))
         ckpt = {"state": model.state_dict(), "struct_state": senc.state_dict(), "hidden": args.hidden, "dim": args.dim,
-                "arch": args.arch, "arch_kwargs": arch_kwargs}
+                "arch": args.arch, "arch_kwargs": arch_kwargs,
+                "n_bits": n_bits, "fp_kind": args.fp_kind}
         MODELS.mkdir(exist_ok=True)
         if args.save_every:
             torch.save(ckpt, MODELS / f"{args.name}_e{epoch}.pt")
-        key = rec["spec_score"] if args.select == "spec" else rec["val_top1_emb"]
+        key = {"spec": rec["spec_score"], "wf": rec["wf_score"], "isomer": rec["val_top1_emb"]}[args.select]
         if key > best:
             best = key
             torch.save(ckpt, MODELS / f"{args.name}.pt")

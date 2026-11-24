@@ -44,3 +44,31 @@ def tolerance_cosine(qmz: np.ndarray, qit: np.ndarray, pmz: np.ndarray, pit: np.
     matched = np.bincount(idx[hit], weights=pit[hit], minlength=len(qmz))
     denom = np.linalg.norm(qit) * np.linalg.norm(pit)
     return float(matched @ qit / denom) if denom > 0 else float("nan")
+
+
+def formula_reorder(molecule_id: np.ndarray, score: np.ndarray, formula: np.ndarray, feat: np.ndarray,
+                    weight: float, top: int) -> np.ndarray:
+    """Reorder each molecule's top rows within formula groups by z(score) + weight * z(feat).
+
+    z-scores are taken over the molecule's top rows; a missing feat counts as the mean (z = 0).
+    Each formula group keeps the score values (slots) it had, so only rows of the same formula
+    trade places. Rows outside the top are unchanged.
+    """
+    import pandas as pd
+
+    score = np.asarray(score, dtype=np.float64)
+    s = pd.Series(score)
+    mask = (s.groupby(np.asarray(molecule_id)).rank(ascending=False, method="first") <= top).to_numpy()
+    d = pd.DataFrame({"m": np.asarray(molecule_id)[mask], "f": np.asarray(formula)[mask],
+                      "s": score[mask], "x": np.asarray(feat, np.float64)[mask]}, index=np.flatnonzero(mask))
+
+    def z(col: str) -> pd.Series:
+        g = d.groupby("m")[col]
+        return ((d[col] - g.transform("mean")) / g.transform("std").replace(0, np.nan)).fillna(0.0)
+
+    d["key"] = z("s") + weight * z("x")
+    out = score.copy()
+    for _, g in d.groupby(["m", "f"], sort=False):
+        if len(g) > 1:
+            out[g.sort_values("key", ascending=False, kind="stable").index] = np.sort(g["s"].to_numpy())[::-1]
+    return out

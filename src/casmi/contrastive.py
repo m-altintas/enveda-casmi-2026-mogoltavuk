@@ -35,6 +35,17 @@ def sample_decoys(lo: torch.Tensor, hi: torch.Tensor, pos: torch.Tensor, k: int,
     return idx, idx != pos[:, None]
 
 
+def pick_negatives(ik14: np.ndarray, lsid: np.ndarray, exclude: set[str], k: int, top: int,
+                   rng: np.random.Generator) -> np.ndarray:
+    """Up to k window indices drawn without replacement from the `top` best-documented (by lsid)
+    structures whose key is not in `exclude`."""
+    ok = np.flatnonzero([key not in exclude for key in ik14]) if len(ik14) else np.array([], dtype=np.int64)
+    if len(ok) == 0:
+        return ok
+    best = ok[np.argsort(-np.asarray(lsid, dtype=np.float64)[ok], kind="stable")[:top]]
+    return rng.choice(best, size=min(k, len(best)), replace=False)
+
+
 def info_nce(z_spec: torch.Tensor, z_pos: torch.Tensor, z_dec: torch.Tensor, dec_valid: torch.Tensor,
              temp: float, same: torch.Tensor | None = None) -> torch.Tensor:
     """InfoNCE over [own structure, in-batch structures, decoys]; unit-norm inputs.
@@ -83,9 +94,10 @@ def load_dual(path, device: torch.device) -> tuple[nn.Module, StructureEncoder]:
         from casmi.peakformer import load_peakformer
 
         return load_peakformer(path, device)
-    model = DualHeadMLP(hidden=ckpt["hidden"], dim=ckpt["dim"]).to(device).eval()
+    n_bits = ckpt.get("n_bits", N_BITS)  # older checkpoints: 2048-bit Morgan
+    model = DualHeadMLP(hidden=ckpt["hidden"], dim=ckpt["dim"], n_bits=n_bits).to(device).eval()
     model.load_state_dict(ckpt["state"])
-    senc = StructureEncoder(dim=ckpt["dim"]).to(device).eval()
+    senc = StructureEncoder(n_bits=n_bits, dim=ckpt["dim"]).to(device).eval()
     senc.load_state_dict(ckpt["struct_state"])
     return model, senc
 

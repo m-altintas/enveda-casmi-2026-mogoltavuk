@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from casmi.forward import merge_peaks, tolerance_cosine
+from casmi.forward import formula_reorder, merge_peaks, tolerance_cosine
 
 
 def test_identical_spectra_score_one():
@@ -40,3 +40,40 @@ def test_merge_peaks_sums_duplicates_and_drops_zeros():
     mz, it = merge_peaks(spec)
     assert mz.tolist() == [100.0, 200.0]
     assert it.tolist() == pytest.approx([1.0, 1.0])
+
+
+def _order(mol, score):
+    import pandas as pd
+
+    d = pd.DataFrame({"m": mol, "s": score, "i": np.arange(len(score))})
+    return d.sort_values(["m", "s"], ascending=[True, False])["i"].tolist()
+
+
+def test_formula_reorder_swaps_only_within_formula_group():
+    mol = np.array(["a"] * 4)
+    score = np.array([4.0, 3.0, 2.0, 1.0])
+    formula = np.array(["C6", "C7", "C6", "C7"])
+    feat = np.array([0.0, 0.0, 1.0, 1.0])  # favours rows 2 and 3
+    new = formula_reorder(mol, score, formula, feat, weight=10.0, top=4)
+    # C6 keeps slots 1 and 3, C7 keeps slots 2 and 4; within each, the feature wins
+    assert _order(mol, new) == [2, 3, 0, 1]
+    assert sorted(new) == sorted(score)
+
+
+def test_formula_reorder_zero_weight_and_missing_feature_keep_order():
+    mol = np.array(["a"] * 3 + ["b"] * 2)
+    score = np.array([3.0, 2.0, 1.0, 2.0, 1.0])
+    formula = np.array(["X"] * 5)
+    feat = np.array([0.0, 1.0, 2.0, np.nan, np.nan])
+    assert np.array_equal(formula_reorder(mol, score, formula, feat, weight=0.0, top=3), score)
+    new = formula_reorder(mol, score, formula, feat, weight=1.0, top=3)
+    assert np.array_equal(new[3:], score[3:])  # no feature for b: unchanged
+
+
+def test_formula_reorder_leaves_rows_outside_top():
+    mol = np.array(["a"] * 3)
+    score = np.array([3.0, 2.0, 1.0])
+    formula = np.array(["X"] * 3)
+    feat = np.array([0.0, 0.0, 5.0])
+    new = formula_reorder(mol, score, formula, feat, weight=10.0, top=2)
+    assert np.array_equal(new, score)

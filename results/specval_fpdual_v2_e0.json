@@ -10,5 +10,17 @@
  "holdout_2000_s0_tani_mrr": 0.09153316728052957,
  "holdout_2000_s0_tani_top1": 0.039309112567004166,
  "holdout_2000_s0_lsum_mrr": 0.07042509218860458,
- "holdout_2000_s0_lsum_top1": 0.03156640857653365
+ "holdout_2000_s0_lsum_top1": 0.03156640857653365,
+ "np_examples_wf_emb_mrr": 0.21446492864905106,
+ "np_examples_wf_emb_top1": 0.11428571428571428,
+ "np_examples_wf_tani_mrr": 0.12333257170585793,
+ "np_examples_wf_tani_top1": 0.061224489795918366,
+ "np_examples_wf_lsum_mrr": 0.08762101053106823,
+ "np_examples_wf_lsum_top1": 0.036734693877551024,
+ "holdout_2000_s0_wf_emb_mrr": 0.2472303023835813,
+ "holdout_2000_s0_wf_emb_top1": 0.12983918999404406,
+ "holdout_2000_s0_wf_tani_mrr": 0.12853460397876737,
+ "holdout_2000_s0_wf_tani_top1": 0.05539011316259678,
+ "holdout_2000_s0_wf_lsum_mrr": 0.12381233134161047,
+ "holdout_2000_s0_wf_lsum_top1": 0.05896366885050625
 }
