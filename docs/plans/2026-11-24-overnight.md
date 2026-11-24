@@ -16,4 +16,8 @@ Decisions use the calibrated CV (`eval_spectrum_swap.py`) with paired CIs.
 
 ## Results
 
-(filled in during the night)
+| Time | Step | Result | Decision |
+|---|---|---|---|
+| 04:30 | A. seed bagging (`cv_docweight.py --seeds 0-4`, fragments w 0.6, `results/eval_swap_bag.json`) | calibrated CV (plain mix): v1 0.316 (0.624), iso 0.323 (0.635), mfp 0.325 (0.639), iso bag 0.323 (0.634), **mfp bag 0.330 (0.644)**; mfp bag - iso +0.006 [+0.001, +0.012]. Bagging helps mfp (S2 0.607 -> 0.611), not iso. | gate 2 passed: submission 1 = fpdual_mfp_e4 + 5-seed ranker bag (`ranker_mfpana_all_s0-4`) |
+| 04:31 | C. fold-out mfp (`fpdual_mfpfo`, 3,000 sim structures excluded; RunPod 4090 secure $0.89/h, pod terminated after 15 min) | 123k fewer training rows (5%: the sim structures are well-measured NP compounds); specval holdout emb MRR e4 0.306 vs 0.330 for mfp_e4, every epoch lower. | item 3 is compared at a fixed spectrum model (mfpfo with vs without sim rows); deployment would keep the full model |
+| 04:44 | B. Kaggle path, local run on pseudo np S1 | first run failed: mfp checkpoint trained on the padded 6,928-bit width, kernel sliced 6,921; fixed to read the width from the model output as CV scoring does | rerun |

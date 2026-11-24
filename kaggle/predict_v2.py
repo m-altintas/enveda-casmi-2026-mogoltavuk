@@ -114,8 +114,9 @@ def spectral_scores(t: pd.DataFrame, packed: np.ndarray, test: pd.DataFrame, q_m
         from casmi.multifp import selected_packed
 
         mfp_idx = np.load(CODE / "mfp_bits.npy")
-        packed, n_bits = selected_packed(t["smiles"].fillna("").tolist(), mfp_idx, n_jobs=os.cpu_count() or 1), len(mfp_idx)
-        log.info("multifp candidate bits: %d rows x %d bits", len(packed), n_bits)
+        packed = selected_packed(t["smiles"].fillna("").tolist(), mfp_idx, n_jobs=os.cpu_count() or 1)
+        n_bits = probs.shape[1]  # the padded packbits width the model was trained on (as in CV scoring)
+        log.info("multifp candidate bits: %d rows x %d bits (%d selected)", len(packed), n_bits, len(mfp_idx))
     out = {"tani": np.zeros(len(t), dtype=np.float32)}
     if dual:
         out["emb"] = np.zeros(len(t), dtype=np.float32)
