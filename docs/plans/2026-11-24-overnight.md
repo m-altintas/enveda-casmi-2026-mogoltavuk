@@ -30,6 +30,7 @@ Decisions use the calibrated CV (`eval_spectrum_swap.py`) with paired CIs.
 | 08:07 | follow-up: ranker trained on mfpfo features, holdout scored with mfp_e4 features | 0.338 vs 0.337: tie | the feature shift is harmless; the full model can be used at test time |
 | 08:50 | follow-up: simulation row weight 0.5 / 1 / 2 | 0.335 / 0.337 / 0.338, all within the CI | weight 1 kept |
 | 09:16 | **Submission 2** (v10, ref 58813093) | **LB 0.316** vs 0.331 for v9 (CV predicted +0.007). On the visible test the two submissions differ at rank 1 for 11% of molecules (44 of 400, ~14 in the public 31%); a crude SD of the public difference is ~0.018, so -0.015 is within noise but gives no support for the CV gain. | not merged; tag `sub/2026-11-24-sim-rows` |
+| 12:24 | **Submission 3** (v11, ref 58829285): full mfp_e4 + `ranker_mfpfosim3_all_s0-4` | **LB 0.332** vs 0.331 (v9) and 0.316 (v10). Rank 1 differs from v9 for 9% of visible-test molecules, from v10 for 5%. | the v10 drop came from the fold-out spectrum model; the simulation-row ranker ties v9 on the LB (+0.001, well inside the ~0.018 SD) |
 
 ## Reading and next steps
 
