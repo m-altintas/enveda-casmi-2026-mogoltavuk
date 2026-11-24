@@ -53,6 +53,7 @@ def main() -> None:
                     help="bag rankers over these LightGBM seeds (mean of scores); overrides --seed")
     ap.add_argument("--extra-train", nargs="*", default=[],
                     help="simulation splits whose results/trainframe_<model>_<split>.parquet rows join every fold's training")
+    ap.add_argument("--extra-weight", type=float, default=1.0, help="weight multiplier of the --extra-train rows")
     ap.add_argument("--test-model", default=None,
                     help="score the held-out fold with this spectrum model's features (training keeps --model)")
     ap.add_argument("--unweighted-only", action="store_true", help="skip the documentation-weighted runs")
@@ -77,6 +78,7 @@ def main() -> None:
     folds = fold_of(pd.Series(ids))
     extra = [pd.read_parquet(ROOT / "results" / f"trainframe_{args.model}_{n}.parquet").assign(src=f"sim{i}")
              for i, n in enumerate(args.extra_train)]
+    extra = [e.assign(weight=e["weight"] * args.extra_weight) for e in extra]
     if extra:
         log.info("extra training rows: %d from %d simulation splits", sum(map(len, extra)), len(extra))
     rows, per_mol, oof = [], [], []
