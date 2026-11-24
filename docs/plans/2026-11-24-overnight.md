@@ -29,4 +29,18 @@ Decisions use the calibrated CV (`eval_spectrum_swap.py`) with paired CIs.
 | 07:48 | follow-up: 4 shards | calibrated CV 0.336 vs 0.337 (3 shards): flat | ~2,000 extra molecules already saturate at the current features |
 | 08:07 | follow-up: ranker trained on mfpfo features, holdout scored with mfp_e4 features | 0.338 vs 0.337: tie | the feature shift is harmless; the full model can be used at test time |
 | 08:50 | follow-up: simulation row weight 0.5 / 1 / 2 | 0.335 / 0.337 / 0.338, all within the CI | weight 1 kept |
+| 09:16 | **Submission 2** (v10, ref 58813093) | **LB 0.316** vs 0.331 for v9 (CV predicted +0.007). On the visible test the two submissions differ at rank 1 for 11% of molecules (44 of 400, ~14 in the public 31%); a crude SD of the public difference is ~0.018, so -0.015 is within noise but gives no support for the CV gain. | not merged; tag `sub/2026-11-24-sim-rows` |
+
+## Reading and next steps
+
+- Seed bagging is the night's solid gain: CV 0.325 -> 0.330, LB 0.323 -> 0.331, now on `main`.
+- Item 3 gains +0.010 calibrated CV at a fixed model, but the deployed v10 also swapped in the weaker fold-out
+  spectrum model (holdout specval 0.306 vs 0.330). CV says the swap costs only -0.003, yet the NP-like test may
+  depend more on the well-measured NP structures that were held out. The next probe separates the two:
+  **full mfp_e4 at test time + the simulation-row ranker** (CV 0.338, `_oofmfpfosim3t`). It needs only a new
+  ranker header (`CASMI_FPMODEL=fpdual_mfp_e4.pt`, `CASMI_RANKER=ranker_mfpfosim3_all_s0-4`), no new artifacts.
+- If that probe also falls short of 0.331, the holdout-based calibrated CV over-rewards ranker-training changes;
+  a cross-fitted pair of fold-out models (each excluding half of the simulation shards) would test that cleanly.
+- More simulation molecules (4 shards) and row weights 0.5-2 are flat on CV.
+- Spend: RunPod pod `r4p9cm0v7thx6p` (RTX 4090 secure, $0.89/h) ~15 min, terminated; no pods left. Kaggle: 2 submissions used.
 
