@@ -92,6 +92,8 @@ def main() -> None:
     ap.add_argument("--calib-beta", type=float, default=None,
                     help="weight training molecules by casmi.calibration tilt weights with this beta")
     ap.add_argument("--drop", nargs="*", default=[], help="feature name prefixes to leave out (e.g. lsid lpmid pop)")
+    ap.add_argument("--extra-train", nargs="*", default=[],
+                    help="simulation splits whose results/trainframe_<model>_<split>.parquet rows join the deployment model")
     ap.add_argument("--seeds", type=int, nargs="+", default=None,
                     help="deployment models with these LightGBM seeds, saved as ranker_<tag>_all_s<seed>.txt")
     args = ap.parse_args()
@@ -122,7 +124,9 @@ def main() -> None:
         report[f"train_{train}_test_{test}"] = res
         log.info("train %s -> test %s: %s", train, test, {k: v for k, v in res.items() if k != "importance"})
     # Deployment model: both splits, same settings (no score: nothing is left out).
-    tr = pd.concat([training_frame(tables, n, target, mw).assign(group=lambda d, n=n: n + "/" + d["group"]) for n in NAMES])
+    tr = pd.concat([training_frame(tables, n, target, mw).assign(group=lambda d, n=n: n + "/" + d["group"]) for n in NAMES]
+                   + [pd.read_parquet(RESULTS / f"trainframe_{args.model}_{n}.parquet").assign(group=lambda d, n=n: n + "/" + d["group"])
+                      for n in args.extra_train])
     tr = tr.sort_values("group", kind="stable")
     ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],
                      group=tr.groupby("group", sort=False).size().to_numpy())
