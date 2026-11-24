@@ -84,6 +84,8 @@ def main() -> None:
                    help="checkpoint selection: test-like candidate MRR (casmi.specval) or isomer top-1")
     p.add_argument("--fp-kind", choices=("morgan", "mfp"), default="morgan",
                    help="structure fingerprint: 2048-bit Morgan or the casmi.multifp target (train_mfp.npy)")
+    p.add_argument("--exclude-splits", nargs="*", default=[],
+                   help="more split names (data/splits) whose structures are kept out of training")
     p.add_argument("--save-every", action="store_true", help="also keep models/<name>_e<epoch>.pt for each epoch")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -92,7 +94,7 @@ def main() -> None:
     gen = torch.Generator().manual_seed(args.seed)
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    meta, rows, fp_row = load_rows()
+    meta, rows, fp_row = load_rows(tuple(args.exclude_splits))
     keys = meta[KEY].to_numpy()[rows]
     uniq = np.unique(keys)
     val_keys = set(rng.choice(uniq, size=len(uniq) // 50, replace=False))

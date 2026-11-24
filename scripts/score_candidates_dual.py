@@ -45,6 +45,7 @@ def query_inputs(meta: pd.DataFrame, rows: np.ndarray, dev, raw: bool = False):
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", default="fpdual_v1")
+    ap.add_argument("--splits", nargs="+", default=["np_examples", "holdout_2000_s0"])
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -52,7 +53,7 @@ def main() -> None:
     model, senc = load_dual(path, dev)
     fp_prefix = {"morgan": "candfp", "mfp": "candmfp"}[torch.load(path, map_location="cpu").get("fp_kind", "morgan")]
     meta = load_train_meta()
-    for name in ("np_examples", "holdout_2000_s0"):
+    for name in args.splits:
         rows = Split.load(ROOT / "data" / "splits" / f"{name}.npz").query_rows
         ids, x = query_inputs(meta, rows, dev, raw=isinstance(model, PeakTransformer))
         mols, probs, embs = molecule_outputs(model, ids, x)
