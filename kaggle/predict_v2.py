@@ -109,11 +109,18 @@ def spectral_scores(t: pd.DataFrame, packed: np.ndarray, test: pd.DataFrame, q_m
         probs, embs = pd.DataFrame(p, index=mols), pd.DataFrame(e, index=mols)
     else:
         probs, embs = molecule_probs(load_model(path, dev), ids, q_mz, q_int, prec, adducts, mass, dev), None
+    n_bits = N_BITS
+    if torch.load(path, map_location="cpu").get("fp_kind", "morgan") == "mfp":  # casmi.multifp target
+        from casmi.multifp import selected_packed
+
+        mfp_idx = np.load(CODE / "mfp_bits.npy")
+        packed, n_bits = selected_packed(t["smiles"].fillna("").tolist(), mfp_idx, n_jobs=os.cpu_count() or 1), len(mfp_idx)
+        log.info("multifp candidate bits: %d rows x %d bits", len(packed), n_bits)
     out = {"tani": np.zeros(len(t), dtype=np.float32)}
     if dual:
         out["emb"] = np.zeros(len(t), dtype=np.float32)
     for mol, idx in t.groupby("molecule_id", sort=False).indices.items():
-        bits = np.unpackbits(packed[idx], axis=1)[:, :N_BITS]
+        bits = np.unpackbits(packed[idx], axis=1)[:, :n_bits]
         out["tani"][idx] = tanimoto_to_probs(probs.loc[mol].to_numpy(np.float32), bits)
         if dual:
             out["emb"][idx] = embed_structures(senc, bits, dev) @ embs.loc[mol].to_numpy(np.float32)
@@ -220,7 +227,8 @@ def main() -> None:
     t = merge_tables(pc, lib, raw_key)
     t["smiles"] = t["pc_smiles"].fillna(t["lib_smiles"])  # PubChem SMILES first, as in CV fingerprints
     t = t.dropna(subset=["smiles"]).reset_index(drop=True)
-    booster = lgb.Booster(model_file=str(CODE / RANKER_FILE))
+    boosters = [lgb.Booster(model_file=str(CODE / f)) for f in RANKER_FILE.split(",")]  # several = seed bag
+    booster = boosters[0]
     log.info("ranker %s: %d features", RANKER_FILE, booster.num_feature())
     use_fp = (CODE / FP_FILE).exists()
     use_analogs = any(f.startswith("ana_") for f in booster.feature_name())
@@ -239,7 +247,7 @@ def main() -> None:
             raise RuntimeError(f"{RANKER_FILE} expects {col} scores but fpmodel.pt does not provide them")
     if os.environ.get("CASMI_DUMP"):  # local debugging: the full feature table
         t.drop(columns=["pc_smiles", "lib_smiles", "smiles"], errors="ignore").to_parquet(os.environ["CASMI_DUMP"])
-    score = booster.predict(t[booster.feature_name()])
+    score = np.mean([b.predict(t[booster.feature_name()]) for b in boosters], axis=0)
     if POP_ONLY:
         score = t["pop"].fillna(-1.0).to_numpy(np.float64)
         log.info("POP_ONLY: ranking by documentation alone")
