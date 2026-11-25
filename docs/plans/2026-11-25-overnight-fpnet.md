@@ -47,4 +47,4 @@ Budget: RunPod ≤ $10 in total (balance $13.08 at start); no Kaggle submission 
   merges them as tani2/emb2 next to mfp_e4, and uses a ranker bag trained on `mfpfo_fpnetabo2` frames with
   fragment weight 0.3. The training code, data and split exclusion are public or in this repo, which meets the
   reproducibility ruling.
-- RunPod tonight: $5.05 of the $10 cap (3 RTX 4090 pods used, 1 discarded for a slow host); no pods left.
+- RunPod tonight: $5.05 of the $10 cap (4 RTX 4090 pods, 2 of them dropped within minutes for slow hosts, plus 1 CPU upload pod); no pods left.
