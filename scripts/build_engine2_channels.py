@@ -27,6 +27,7 @@ from casmi.splits import KEY, Split
 
 sys.modules.setdefault("pv_fp", types.SimpleNamespace(molecule_logits=lambda *a, **k: None))  # FPNet comes in E4
 from casmi.engine2 import engine as E  # noqa: E402
+from casmi.engine2.rows import PoolByKey, keyed  # noqa: E402
 
 log = logging.getLogger(__name__)
 RESULTS = ROOT / "results"
@@ -38,21 +39,11 @@ QUERY_COLS = ["precursor_mz", "adduct", "ionization_mode", "ms2_mzs", "ms2_norma
 N_ANALOG = 200  # the core's runtime setting (eng_runner: E.CFG.N_ANALOG = 200)
 
 
-def load_pool() -> dict:
-    meta = pd.read_parquet(POOL_DIR / "pool_meta.parquet", columns=["key", "smiles", "mass", "src"])
-    return dict(fp=np.load(POOL_DIR / "pool_fp.npy", mmap_mode="r"), mass=meta["mass"].to_numpy(),
-                keys=meta["key"].to_numpy(dtype=object), smiles=meta["smiles"].to_numpy(dtype=object),
-                src=meta["src"].to_numpy())
-
-
-def scenario_pool(full: dict, split: Split, scenario: str) -> dict:
+def scenario_pool(full: PoolByKey, split: Split, scenario: str) -> dict:
     """The pool the scenario may rank (S2: withheld train-only structures removed), as engine.POOL."""
-    keep = np.ones(len(full["keys"]), dtype=bool)
-    if scenario == "S2":
-        keep &= ~(np.isin(full["keys"], list(split.query_keys)) & (full["src"] == 1))
-    P = {k: (np.asarray(v[keep]) if k != "fp" else v[np.flatnonzero(keep)]) for k, v in full.items()}
-    P["k2i"] = pd.Series(np.arange(int(keep.sum())), index=P["keys"])
-    return P
+    if scenario != "S2":
+        return full.engine_pool()
+    return full.engine_pool(~(np.isin(full.keys, list(split.query_keys)) & (full.src == 1)))
 
 
 def queries(split: Split, keys: np.ndarray) -> pd.DataFrame:
@@ -69,14 +60,6 @@ def queries(split: Split, keys: np.ndarray) -> pd.DataFrame:
     te = pd.concat(parts, ignore_index=True)
     te.insert(0, "molecule_id", keys[rows])
     return te
-
-
-def keyed(rec: dict, P: dict) -> dict:
-    out = {k: v for k, v in rec.items() if k not in ("cand", "ana", "anapol")}
-    out["cand_key"] = P["keys"][rec["cand"]]
-    for name in ("ana", "anapol"):
-        out[name] = [(P["keys"][p], s) for p, s in rec.get(name, [])]
-    return out
 
 
 def check_leakage(recs: list, split: Split, scenario: str) -> None:
@@ -105,7 +88,7 @@ def main() -> None:
     keys = meta[KEY].to_numpy(dtype=object)
     L = E.load_library(str(TRAIN))
     del L["ik"], L["smi"]
-    full = load_pool()
+    full = PoolByKey(POOL_DIR)
     for name in args.splits:
         split = Split.load(SPLITS / f"{name}.npz")
         te = queries(split, keys)
