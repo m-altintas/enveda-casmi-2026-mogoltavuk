@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_ranker import load, training_frame  # noqa: E402
+from train_ranker import frame_path, load, training_frame  # noqa: E402
 
 from casmi.data import ROOT  # noqa: E402
 
@@ -23,12 +23,13 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--model", required=True)
     ap.add_argument("--splits", nargs="+", required=True)
+    ap.add_argument("--entropy", action="store_true", help="join the entropy features (writes trainframe_<model>_ent_<split>)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     for name in args.splits:
-        tables = {(name, s): load(name, s, args.model, analogs=True) for s in ("S1", "S2")}
+        tables = {(name, s): load(name, s, args.model, analogs=True, entropy=args.entropy) for s in ("S1", "S2")}
         tr = training_frame(tables, name)
-        tr.to_parquet(ROOT / "results" / f"trainframe_{args.model}_{name}.parquet", index=False)
+        tr.to_parquet(frame_path(args.model, name, args.entropy), index=False)
         log.info("%s: %d training rows, %d molecules with the answer", name, len(tr), tr["molecule_id"].nunique())
 
 

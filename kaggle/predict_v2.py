@@ -71,6 +71,10 @@ POP_ONLY = os.environ.get("CASMI_POP_ONLY", "0") == "1"
 LAYOUT = os.environ.get("CASMI_LAYOUT", "")  # "pool_first": casmi.layout, PubChem-only rows at CASMI_SLOTS
 SLOTS = tuple(int(x) for x in os.environ.get("CASMI_SLOTS", "2,4,6,8,10").split(",") if x)
 ANALOG_K, ANALOG_N = 20, 10  # analog spectra per query spectrum, analog structures per molecule
+# Entropy stage (casmi.entropy): analog rows kept per query and method (CV keeps 500 of other structures; a
+# larger k here covers the query's own structure too), analog structures per molecule (as in CV).
+ENTROPY_K, ENTROPY_N = int(os.environ.get("CASMI_ENTROPY_K", "2000")), 20
+_TRAIN_PEAKS: dict = {}
 
 
 def ensure_rdkit() -> None:
@@ -84,6 +88,77 @@ def ensure_rdkit() -> None:
         subprocess.check_call([sys.executable, "-m", "pip", "install", "--no-index", "--no-deps", str(wheels[-1])])
         importlib.invalidate_caches()
         import rdkit  # noqa: F401  (fail here, not deep inside a worker)
+
+
+def ensure_ms_entropy() -> None:
+    """ms_entropy (Flash entropy search) from the wheel in the code dataset when the image lacks it."""
+    try:
+        import ms_entropy  # noqa: F401
+    except ImportError:
+        tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
+        wheels = sorted(w for w in CODE.rglob("ms_entropy-*.whl") if tag in w.name)
+        if not wheels:
+            raise RuntimeError(f"ms_entropy is missing and there is no {tag} wheel under {CODE}") from None
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "--no-index", "--no-deps", str(wheels[-1])])
+        importlib.invalidate_caches()
+        import ms_entropy  # noqa: F401
+
+
+def train_peaks(structures: pd.DataFrame):
+    """Train rows with a metric key (frame with ik14c, mass, mode, precursor) and their top-k peaks, read once."""
+    if not _TRAIN_PEAKS:
+        train = pd.read_parquet(COMP / "train.parquet", columns=["normalized_smiles", "ionization_mode", "precursor_mz"])
+        train = train.join(structures[["ik14c", "mass"]], on="normalized_smiles")
+        keep = train["ik14c"].notna().to_numpy()
+        slot = np.cumsum(keep) - 1
+        ref_mz = np.zeros((int(keep.sum()), TOP_K), dtype=np.float32)
+        ref_int = np.zeros_like(ref_mz)
+        for i, (mz, inten) in enumerate(iter_top_k(COMP / "train.parquet")):
+            if keep[i]:
+                ref_mz[slot[i]], ref_int[slot[i]] = mz, inten
+        _TRAIN_PEAKS.update(ref=train[keep], mz=ref_mz, it=ref_int)
+    return _TRAIN_PEAKS["ref"], _TRAIN_PEAKS["mz"], _TRAIN_PEAKS["it"]
+
+
+def entropy_features(t: pd.DataFrame, packed: np.ndarray, structures: pd.DataFrame, test: pd.DataFrame,
+                     q_mz: np.ndarray, q_int: np.ndarray, masses: pd.Series, raw_key: pd.Series) -> pd.DataFrame:
+    """Entropy library and analog features (casmi.entropy_features), same code as scripts/build_entropy_features.py."""
+    ensure_ms_entropy()
+    from casmi.entropy import EntropyIndex, search_records
+    from casmi.entropy_features import ANA_COLS, LIB_COLS, candidate_features
+    from casmi.fingerprints import N_BITS, morgan_packed
+
+    start = time.time()
+    ref, ref_mz, ref_int = train_peaks(structures)
+    ref_rows = ref.index.to_numpy()  # positions in train.parquet (RangeIndex), the record labels
+    ref_mode = ref["ionization_mode"].astype(str).to_numpy()
+    q_mode = test["ionization_mode"].astype(str).to_numpy()
+    q_mass = test["molecule_id"].map(masses).to_numpy(dtype=np.float64)
+    q_prec = test["precursor_mz"].to_numpy(dtype=np.float64)
+    parts = []
+    for m in np.unique(q_mode):
+        lib, q = np.flatnonzero(ref_mode == m), np.flatnonzero(q_mode == m)
+        if len(lib) == 0:
+            log.warning("entropy %s: no library spectra in this mode; its molecules get no entropy features", m)
+            continue
+        idx = EntropyIndex(ref_mz[lib], ref_int[lib], ref["precursor_mz"].to_numpy()[lib])
+        allowed = np.ones(len(lib), dtype=bool)
+        parts.append(search_records(idx, ref_rows[lib], ref["mass"].to_numpy()[lib], q, q_prec[q], q_mz[q], q_int[q],
+                                    q_mass[q], allowed, {"test": allowed}, ENTROPY_K, PPM))
+        log.info("entropy %s: %d library spectra, %d queries (%.0fs)", m, len(lib), len(q), time.time() - start)
+        del idx
+    rec = pd.concat(parts, ignore_index=True)
+    used = np.unique(rec["ref_row"])
+    ref_key = ref["ik14c"].reindex(used)
+    smiles = ref.loc[used].groupby("ik14c")["normalized_smiles"].min()
+    fps = dict(zip(smiles.index, morgan_packed(smiles.tolist(), n_jobs=os.cpu_count() or 1)))
+    q_mol = pd.Series(test["molecule_id"].to_numpy(), index=np.arange(len(test)))
+    feats = candidate_features(t["molecule_id"].to_numpy(), t["ik14"].to_numpy(), packed, rec[rec["kind"] == "win"],
+                               rec[rec["kind"] == "test"], q_mol, ref_key, raw_key, pd.Index(list(fps)),
+                               lambda ks: np.stack([fps[k] for k in ks]), ENTROPY_N, N_BITS)
+    log.info("entropy features: %d records, %d analog structures, ent_max set on %d rows (%.0fs)", len(rec), len(fps),
+             int(feats["ent_max"].notna().sum()), time.time() - start)
+    return feats[list(LIB_COLS + ANA_COLS)]
 
 
 def spectral_scores(t: pd.DataFrame, packed: np.ndarray, test: pd.DataFrame, q_mz: np.ndarray, q_int: np.ndarray) -> dict:
@@ -170,16 +245,7 @@ def analog_features(t: pd.DataFrame, packed: np.ndarray, structures: pd.DataFram
     from casmi.analogs import analog_table, candidate_features
     from casmi.fingerprints import N_BITS, morgan_packed
 
-    train = pd.read_parquet(COMP / "train.parquet", columns=["normalized_smiles", "ionization_mode"])
-    train = train.join(structures["ik14c"], on="normalized_smiles")
-    keep = train["ik14c"].notna().to_numpy()
-    slot = np.cumsum(keep) - 1
-    ref_mz = np.zeros((int(keep.sum()), TOP_K), dtype=np.float32)
-    ref_int = np.zeros_like(ref_mz)
-    for i, (mz, inten) in enumerate(iter_top_k(COMP / "train.parquet")):
-        if keep[i]:
-            ref_mz[slot[i]], ref_int[slot[i]] = mz, inten
-    ref = train[keep]
+    ref, ref_mz, ref_int = train_peaks(structures)
     log.info("analog reference: %d spectra", len(ref))
     ana = analog_table(test["molecule_id"].to_numpy(), test["ionization_mode"].astype(str).to_numpy(), q_mz, q_int,
                        ref["ik14c"].to_numpy(), ref["ionization_mode"].astype(str).to_numpy(), ref_mz, ref_int,
@@ -267,7 +333,10 @@ def main() -> None:
     log.info("ranker %s: %d features", RANKER_FILE, booster.num_feature())
     use_fp = (CODE / FP_FILE).exists()
     use_analogs = any(f.startswith("ana_") for f in booster.feature_name())
-    if use_fp or use_analogs:
+    use_entropy = any(f.startswith(("ent_", "eana_")) for f in booster.feature_name())
+    if use_entropy:
+        ensure_ms_entropy()  # fail now, not hours later inside the entropy stage
+    if use_fp or use_analogs or use_entropy:
         ensure_rdkit()
         from casmi.fingerprints import morgan_packed
 
@@ -276,10 +345,13 @@ def main() -> None:
             t = t.assign(**spectral_scores(t, packed, test, q_mz, q_int))
         if use_analogs:
             t = t.assign(**analog_features(t, packed, structures, test, q_mz, q_int))
+        if use_entropy:
+            feats = entropy_features(t, packed, structures, test, q_mz, q_int, masses, raw_key)
+            t = t.assign(**{c: feats[c].to_numpy() for c in feats.columns})
     if FPNET_FILES:
         t = t.assign(**fpnet_scores(t, COMP / "test.parquet"))
     t = add_features(t)
-    for col in ("tani", "emb", "ana_max", "tani2"):
+    for col in ("tani", "emb", "ana_max", "tani2", "ent_max", "eana_w3"):
         if col in booster.feature_name() and t[col].isna().all():
             raise RuntimeError(f"{RANKER_FILE} expects {col} scores but fpmodel.pt does not provide them")
     if os.environ.get("CASMI_DUMP"):  # local debugging: the full feature table

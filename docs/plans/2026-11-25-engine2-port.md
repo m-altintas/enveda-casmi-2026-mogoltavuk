@@ -1,0 +1,58 @@
+# Plan: port Engine 2 (documentation-free second engine) and fuse it by RRF
+
+Date: 2026-11-25. Gap-closing plan item 4, re-scoped from "assemble from validated parts" to "port the
+engine whole". Branch: `exp/engine2` (from `exp/fpnet-transformer-entropy`, which it reuses).
+
+## Why whole, not piecewise
+
+The public core's fusion gain (+0.015 FS 21, +0.018 FS 43 with ICE fallback) comes from two engines making
+different errors, not from any one feature. Moving Engine 2's features into our ranker gives one stronger
+ranker but no second, decorrelated opinion; our earlier RRF was neutral for exactly that reason (both
+rankers shared their features). The gate therefore applies to the engine as a unit (standalone CV, error
+correlation, fusion CV); its internals are ablated after the gain is shown.
+
+## What Engine 2 is (read from the frozen payload, FCELL 32; sources in `<scratchpad>/frozen/eng/`)
+
+| Part | Detail |
+|---|---|
+| Candidates | Pool only: train ∪ COCONUT (710,701, already in `data/external/abo-v2-pool`) ∪ ChEBI/LIPID MAPS ∪ PubChemLite. ±10 ppm of the median neutral mass, 30 ppm fallback. No PubChem window, no documentation. |
+| Library channel | Entropy similarity (own numba kernel: intensity floor 0.002, ≤256 peaks, entropy weighting when S < 3, 0.01 Da) against every library row in the window, plus a precursor-shifted variant; per structure max, mean, shifted max, spectrum count. Library mass from the molecular formula where available. |
+| Analog channel | One representative spectrum per pool structure (timsTOF first, then most peaks), shifted entropy search within ±200 Da, top 200 analog structures; also per polarity. |
+| Spectrum model | FPNet logits, mean of per-spectrum and merged-spectrum; candidate score f·z = fingerprint · logits, with z-score, rank, norm, argmax flag. |
+| Fragments | MetFrag-lite (1-2 bond breaks, ±2 H), adduct-specific charge carriers. |
+| Rankers | (a) "pv": 31 features (`pv.rank_features`), HGB bag, priors 0.30/0.60 × 4 seeds; (b) "ours": blocks base (no FP) + mass + libx + anapol + fragx, HGB bag, priors 0.35/0.55 × 2 seeds. Within-molecule rank blend 0.88 a + 0.12 b. Top 40 by metric identity. |
+| Training rows | Shipped `rank_train.npz` (X, Y, M: class-1 / class-2 simulation) and `sim_rank_rows_nofp.npz` ("7 query sets"). **The generator is not public**; we build these rows with our split machinery. |
+| Fusion into the core | Weighted RRF on metric identity, `1/(3 + r1) + 0.6/(3 + r2)`. |
+
+## Steps
+
+| # | Step | Verification |
+|---|---|---|
+| E0 | Provenance and licence of `pv.py` / `casmi_engine.py` (prvsiyan public notebook, Gluzdov's additions); port verbatim into `src/casmi/engine2/` (kernels, channels, features), keeping the `# ADDED` markers | unit tests: `entropy_sim` vs `ms_entropy` on random pairs; `neutral_mass` vs `casmi.chem`; `rank_features` gives 31 columns; `fragment_masses` on known molecules |
+| E1 | Pool: abo-v2-pool fingerprints in our FPNet bit space; ChEBI/LMSD and PubChemLite deferred (+0.001-0.004) | recall of holdout and sim answers in the pool, by source (COCONUT / train only) |
+| E2 | **Realism of class-2 simulation:** under S2, a withheld structure stays in the pool only if an external catalogue (COCONUT etc.) has it, not because it is a train structure; otherwise the S2 answer is always present, unlike the test | answer-in-pool rate under S2 vs the test estimate; ablation with and without the rule |
+| E3 | Channels per split and scenario on full raw peaks (not our 64-peak cache), library and representatives built from `Split.reference_rows` | leakage tests (no withheld row in library or analog lists; query rows never searched); parity with the original code on a few molecules where nothing is withheld |
+| E4 | FPNet logits for every query molecule from `fpnet_abo_s7` + `s8` (trained without CV and sim structures) | logits equal to the probe kernel's on np_examples |
+| E5 | Fragments: `pool_frag_mass` for the pool, computed for train-only structures | coverage; spot checks against `fragment_masses` |
+| E6 | Training rows: S1-sim and S2-sim from sim3000 k0-k3 and np_examples; holdout split into the two CV folds as in `cv_docweight.py` | row counts, answer-present rate per scenario, label sanity |
+| E7 | Rankers (a) and (b), blend 0.88; out-of-fold scores on holdout | **gate A:** standalone plain and calibrated CV (reference: our doc-free ranker, calibrated 0.288) |
+| E8 | Error correlation with Engine 1 OOF (molecules with the answer in one engine's top k but not the other's) | diagnostic; low disagreement → stop before fusion |
+| E9 | RRF on metric identity, weight sweep (0.3-1.0); rank-2 insert variant separately | **gate B:** calibrated CV, paired CI vs 0.352 above zero |
+| E10 | Kaggle: Engine 2 in a subprocess of the probe kernel (as the core does), reusing the kernel's FPNet logits; time and RAM budget | pseudo-competition parity; total runtime within 9 h |
+| E11 | Probe; then internal ablations (no analogs, no shifted library, no fragments, ranker a or b alone) | gate 3; ablation table |
+
+## Resources and time
+
+Local CPU (12 cores, 15 GB). The raw-peak library is about 3.5 GB in RAM (the core's own figure). Channel
+computation is numba-parallel over mass windows; estimate before the full run on one sim shard.
+About 2-3 days to gate B. No RunPod needed unless E3 is RAM-bound.
+
+## Risks
+
+- **Training-row generator unknown:** our rows will differ from the shipped ones; this is the price of
+  reproducibility and is measured, not assumed, by gate A.
+- **S2 realism (E2):** without the pool rule, class-2 simulation is easier than the test and the rankers
+  learn to over-trust pool membership.
+- **Correlated errors:** Engine 2 shares FPNet with Engine 1 (tani2/emb2), so decorrelation may be
+  smaller than in the core; E8 decides before any fusion work.
+- **Kaggle runtime:** the core allowed the engine 4 h; our kernel already uses ~3 h.

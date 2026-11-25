@@ -13,6 +13,7 @@ import pandas as pd
 BASE = ("cos", "lsid", "lpmid", "pop", "tani", "emb")
 SPECTRAL_MODEL = ("tani", "emb", "tani2", "emb2")  # spectrum-model scores (2: an optional second model); absent when not run
 ANALOG = ("ana_max", "ana_w", "ana_cos")  # analog support (casmi.analogs); absent when not computed
+ENTROPY = ("ent_max", "ent_hyb", "ent_mean", "eana_max", "eana_w3", "eana_w6", "eana_best")  # casmi.entropy_features
 FEATURES = (
     "cos", "has_lib", "lsid", "lpmid", "pop", "tani", "emb",
     "cos_gap", "pop_gap", "tani_gap", "emb_gap", "cos_rank", "pop_rank", "tani_rank", "emb_rank",
@@ -20,6 +21,7 @@ FEATURES = (
     "abs_mass_err", "np_coconut", "np_lotus", "np_npatlas",
     "ana_max", "ana_w", "ana_cos", "ana_max_gap", "ana_w_gap", "ana_w_rank",
     "tani2", "emb2", "tani2_gap", "emb2_gap", "tani2_rank", "emb2_rank",
+    *ENTROPY, "ent_max_gap", "ent_hyb_gap", "ent_max_rank", "eana_w3_gap", "eana_w3_rank",
 )
 
 
@@ -27,18 +29,20 @@ def select_features(t: pd.DataFrame) -> list[str]:
     """FEATURES without the spectrum-model and analog scores that `t` does not have (all NaN)."""
     missing = {c for c in SPECTRAL_MODEL if c not in t or t[c].isna().all()}
     no_analogs = all(c not in t or t[c].isna().all() for c in ANALOG)
-    return [f for f in FEATURES if f.split("_")[0] not in missing and not (no_analogs and f.startswith("ana_"))]
+    no_entropy = all(c not in t or t[c].isna().all() for c in ENTROPY)
+    return [f for f in FEATURES if f.split("_")[0] not in missing and not (no_analogs and f.startswith("ana_"))
+            and not (no_entropy and f.startswith(("ent_", "eana_")))]
 
 
 def add_features(t: pd.DataFrame) -> pd.DataFrame:
     """Return a copy of candidate table `t` with FEATURES; rows of a molecule stay together."""
     t = t.copy()
-    for col in SPECTRAL_MODEL + ANALOG:
+    for col in SPECTRAL_MODEL + ANALOG + ENTROPY:
         if col not in t:
             t[col] = np.nan
     t["has_lib"] = t["cos"].notna().astype(np.float32)
     g = t.groupby("molecule_id", sort=False)
-    for col in ("cos", "pop", "tani", "emb", "ana_max", "ana_w", "tani2", "emb2"):
+    for col in ("cos", "pop", "tani", "emb", "ana_max", "ana_w", "tani2", "emb2", "ent_max", "ent_hyb", "eana_w3"):
         filled = t[col].fillna(-1.0)
         t[f"{col}_gap"] = filled - filled.groupby(t["molecule_id"]).transform("max")
         t[f"{col}_rank"] = filled.groupby(t["molecule_id"]).rank(ascending=False, method="average")
