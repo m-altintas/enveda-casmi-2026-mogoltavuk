@@ -10,6 +10,7 @@ import shutil
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from casmi.data import CANONICAL_KEYS, RAW_DIR, ROOT, STRUCTURE_MASS
@@ -18,6 +19,16 @@ OUT = ROOT / "build" / "kaggle_dataset"
 SLUG = "maltintas/casmi-mogoltavuk-code"
 RANKER = "dualana"  # models/ranker_<RANKER>_all.txt
 FP_MODEL = "fpdual_v1"  # models/<FP_MODEL>.pt, shipped as fpmodel.pt (None to skip)
+
+
+def write_engine2(splits: list[str], out: Path) -> None:
+    """casmi.engine2.runtime inputs: the ranker rows of the given splits and the abo-v2-pool files it reads."""
+    parts = [np.load(ROOT / "results" / f"e2rows_{s}.npz", allow_pickle=True) for s in splits]
+    np.savez(out / "e2train.npz", **{k: np.concatenate([p[k] for p in parts]) for k in ("Xpv", "Xours", "Y", "S")})
+    pool = out / "abo-v2-pool"
+    pool.mkdir()
+    for name in ("pool_fp.npy", "pool_meta.parquet", "fp_bits.npy"):
+        shutil.copy(ROOT / "data" / "external" / "abo-v2-pool" / name, pool / name)
 
 
 def main() -> None:
@@ -30,6 +41,8 @@ def main() -> None:
                     help="FPNet (casmi.abo) checkpoint stems under models/, shipped as <stem>.pt with fp_bits.npy")
     ap.add_argument("--wheels", nargs="*", default=[],
                     help="wheel files under data/external/wheels/ shipped for offline pip install (e.g. ms_entropy)")
+    ap.add_argument("--engine2", nargs="*", default=[],
+                    help="Engine 2 row splits (results/e2rows_<split>.npz) shipped as e2train.npz, with the pool files")
     ap.add_argument("--out", default=str(OUT))
     args = ap.parse_args()
     out = Path(args.out)
@@ -56,6 +69,8 @@ def main() -> None:
         shutil.copy(ROOT / "data" / "external" / "abo-v2-pool" / "fp_bits.npy", out / "fp_bits.npy")
     for name in args.wheels:
         shutil.copy(ROOT / "data" / "external" / "wheels" / name, out / name)
+    if args.engine2:
+        write_engine2(args.engine2, out)
     if args.fp_model != "none":
         shutil.copy(ROOT / "models" / f"{args.fp_model}.pt", out / "fpmodel.pt")
     meta = {"title": "casmi-mogoltavuk-code", "id": SLUG, "licenses": [{"name": "other"}]}
