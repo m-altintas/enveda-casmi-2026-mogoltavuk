@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 BASE = ("cos", "lsid", "lpmid", "pop", "tani", "emb")
-SPECTRAL_MODEL = ("tani", "emb")  # scores from the spectrum model; absent when it was not run
+SPECTRAL_MODEL = ("tani", "emb", "tani2", "emb2")  # spectrum-model scores (2: an optional second model); absent when not run
 ANALOG = ("ana_max", "ana_w", "ana_cos")  # analog support (casmi.analogs); absent when not computed
 FEATURES = (
     "cos", "has_lib", "lsid", "lpmid", "pop", "tani", "emb",
@@ -19,6 +19,7 @@ FEATURES = (
     "n_cands", "n_lib", "max_cos",
     "abs_mass_err", "np_coconut", "np_lotus", "np_npatlas",
     "ana_max", "ana_w", "ana_cos", "ana_max_gap", "ana_w_gap", "ana_w_rank",
+    "tani2", "emb2", "tani2_gap", "emb2_gap", "tani2_rank", "emb2_rank",
 )
 
 
@@ -37,7 +38,7 @@ def add_features(t: pd.DataFrame) -> pd.DataFrame:
             t[col] = np.nan
     t["has_lib"] = t["cos"].notna().astype(np.float32)
     g = t.groupby("molecule_id", sort=False)
-    for col in ("cos", "pop", "tani", "emb", "ana_max", "ana_w"):
+    for col in ("cos", "pop", "tani", "emb", "ana_max", "ana_w", "tani2", "emb2"):
         filled = t[col].fillna(-1.0)
         t[f"{col}_gap"] = filled - filled.groupby(t["molecule_id"]).transform("max")
         t[f"{col}_rank"] = filled.groupby(t["molecule_id"]).rank(ascending=False, method="average")
