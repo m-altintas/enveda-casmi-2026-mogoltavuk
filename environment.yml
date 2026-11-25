@@ -16,3 +16,4 @@ dependencies:
       - lightgbm
       - numba
       - pytest-cov
+      - ms_entropy==1.5.3
