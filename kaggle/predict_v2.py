@@ -98,7 +98,7 @@ def ensure_ms_entropy() -> None:
         tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
         wheels = sorted(w for w in CODE.rglob("ms_entropy-*.whl") if tag in w.name)
         if not wheels:
-            raise
+            raise RuntimeError(f"ms_entropy is missing and there is no {tag} wheel under {CODE}") from None
         subprocess.check_call([sys.executable, "-m", "pip", "install", "--no-index", "--no-deps", str(wheels[-1])])
         importlib.invalidate_caches()
         import ms_entropy  # noqa: F401
@@ -139,6 +139,7 @@ def entropy_features(t: pd.DataFrame, packed: np.ndarray, structures: pd.DataFra
     for m in np.unique(q_mode):
         lib, q = np.flatnonzero(ref_mode == m), np.flatnonzero(q_mode == m)
         if len(lib) == 0:
+            log.warning("entropy %s: no library spectra in this mode; its molecules get no entropy features", m)
             continue
         idx = EntropyIndex(ref_mz[lib], ref_int[lib], ref["precursor_mz"].to_numpy()[lib])
         allowed = np.ones(len(lib), dtype=bool)
@@ -333,6 +334,8 @@ def main() -> None:
     use_fp = (CODE / FP_FILE).exists()
     use_analogs = any(f.startswith("ana_") for f in booster.feature_name())
     use_entropy = any(f.startswith(("ent_", "eana_")) for f in booster.feature_name())
+    if use_entropy:
+        ensure_ms_entropy()  # fail now, not hours later inside the entropy stage
     if use_fp or use_analogs or use_entropy:
         ensure_rdkit()
         from casmi.fingerprints import morgan_packed
