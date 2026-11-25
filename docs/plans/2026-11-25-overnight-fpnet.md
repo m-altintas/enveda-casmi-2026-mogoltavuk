@@ -49,3 +49,12 @@ Budget: RunPod ≤ $10 in total (balance $13.08 at start); no Kaggle submission 
   fragment weight 0.3. The training code, data and split exclusion are public or in this repo, which meets the
   reproducibility ruling.
 - RunPod tonight: $5.05 of the $10 cap (4 RTX 4090 pods, 2 of them dropped within minutes for slow hosts, plus 1 CPU upload pod); no pods left.
+
+## Probe preparation (2026-11-25, after Mehmet's go)
+
+| Time | Step | Result |
+|---|---|---|
+| 11:56 | `casmi.abo.inference`: test spectra cleaned like the training cache (`clean_block`), molecule logits shared by CV scoring and the kernel | `read_spectra` equals the abo spec cache on 3,000 train rows (peaks, adduct, mode, CE); refactored CV scoring reproduces `cands_fpnetabo7_np_examples` exactly |
+| 12:01 | deployment ranker bag `ranker_mfpabo2sim3_all_s0-4` (`train_ranker.py --model mfpfo_fpnetabo2 --analogs --extra-train sim k0-k2 --seeds 0-4`) | 34 features incl. tani2/emb2 |
+| 12:18 | local kernel run on the np_examples S2 pseudo-competition | tani/emb/tani2/emb2 equal to the CV scores on all 893,281 rows; FPNet logits 73 s (GPU), FPNet bits 332 s locally. Kaggle estimate: bits ~105 min on 4 cores (mfp bits took 33 min for 1.94M rows, FPNet bits are ~3.2x slower; the overnight "~30 min" was wrong), total ~3 h |
+| 12:25 | code dataset v-next: + fpnet_abo_s7/s8 (2 x 199 MB), fp_bits.npy, ranker_mfpabo2sim3_all_s0-4; all older files byte-identical | uploading |
