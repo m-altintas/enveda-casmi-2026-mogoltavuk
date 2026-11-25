@@ -33,3 +33,18 @@ Budget: RunPod ≤ $10 in total (balance $13.08 at start); no Kaggle submission 
 | 07:20 | 5d. **both models in one ranker** (`merge_cand_scores.py`: tani/emb from mfp, tani2/emb2 from fpnetabo2; training rows use the mfp fold-out model, holdout uses full mfp_e4, as in the ref) | calibrated CV **0.349** at fragment weight 0.6, CI vs ref [+0.006, +0.016]; vs FPNet alone [+0.001, +0.009]. Fragment-weight sweep (calibrated): ref 0.330 / 0.338 / 0.338 at 0 / 0.3 / 0.6, combo 0.345 / **0.352** / 0.349 (CI vs ref at 0.3: [+0.009, +0.019]). Holdout S2 MRR at gate 2.0: 0.650 (ref 0.626, FPNet alone 0.644). The ranker sees 34 features. | first clear gain since the sim rows; candidate for a probe (kernel needs FPNet bits for test candidates, ~30 min on 4 cores at the measured rate) |
 | 07:55 | 4e. ablation λ=0 (no candidate cross-entropy, 40k steps, seed 7) | pod `88n3roebgwfzt8` landed on an EPYC 7352 host (slow single core), deleted after ~11 min; `ibe0112vspt6jl` (EPYC Genoa, 10 vCPU): 1,343 spec/s, GPU 20-99%, ~2.1 h | compare its VAL curve with seeds 7/8, then the same pipeline |
 | 09:48 | 4f. λ=0 done | VAL at 40k: np 0.530, np-merged 0.592, nplib 0.746, syn 0.715, **excl 0.470** vs seed 7 / seed 8 at their best: np 0.548 / 0.552, excl 0.541 / 0.538, nplib 0.912 / 0.896. The seed spread is ~0.004; λ=0 loses 0.07 on excl and 0.17 on nplib. The candidate cross-entropy carries most of the ranking quality; bit BCE alone learns the bits more slowly and ranks worse. sha256 checked. Pod `ibe0112vspt6jl` deleted, list-pods empty; balance 8.04 (**$5.05 tonight**). | pipeline run for completeness (`fpnetlam0`); keep λ=1 |
+
+## Reading and next steps
+
+- FPNet retrained on our split (5,507 CV and simulation structures excluded by ik14c) is a better spectrum model
+  than mfp_e4 on its own (calibrated CV 0.344 vs 0.338), and the two are complementary: one ranker with both
+  models' scores reaches **0.352** (fragment weight 0.3), CI vs ref [+0.009, +0.019]. Seed averaging adds little.
+- The candidate cross-entropy (λ=1) is essential: without it every validation set drops (excl -0.07).
+- Caution from 2026-11-24: calibrated CV gains from ranker-side changes have transferred weakly (+0.008 CV gave
+  +0.001 LB). A spectrum-model change is a different kind of gain, but only a probe can settle it.
+- Probe recipe (not submitted): kernel computes FPNet bits for the test candidates (`casmi.abo.fingerprints`,
+  ~30 min on 4 cores at the measured rate), FPNet logits for the test spectra (fpnet_abo_s7 + s8, 2 x 199 MB),
+  merges them as tani2/emb2 next to mfp_e4, and uses a ranker bag trained on `mfpfo_fpnetabo2` frames with
+  fragment weight 0.3. The training code, data and split exclusion are public or in this repo, which meets the
+  reproducibility ruling.
+- RunPod tonight: $5.05 of the $10 cap (3 RTX 4090 pods used, 1 discarded for a slow host); no pods left.
