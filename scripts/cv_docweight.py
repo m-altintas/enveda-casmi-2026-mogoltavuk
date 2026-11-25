@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
-from train_ranker import PARAMS, calibration_weights, load, training_frame  # noqa: E402
+from train_ranker import PARAMS, calibration_weights, frame_path, load, training_frame  # noqa: E402
 
 from casmi.data import ROOT  # noqa: E402
 from casmi.docweight import doc_weights  # noqa: E402
@@ -46,6 +46,7 @@ def main() -> None:
     ap.add_argument("--model", default="fpmlp_v1")
     ap.add_argument("--rounds", type=int, default=300)
     ap.add_argument("--analogs", action="store_true", help="join the analog-support features")
+    ap.add_argument("--entropy", action="store_true", help="join the entropy library and analog features")
     ap.add_argument("--tag", default="", help="suffix for the output files")
     ap.add_argument("--leaves", type=int, default=PARAMS["num_leaves"], help="LightGBM num_leaves")
     ap.add_argument("--seed", type=int, default=None, help="LightGBM seed (bagging, feature fraction); default: library default")
@@ -69,14 +70,14 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     target = np.load(ROOT / "data" / "interim" / "doc_target.npz")
     mw = calibration_weights(args.calib_beta) if args.calib_beta is not None else None
-    tables = {(n, s): load(n, s, args.model, args.analogs) for n in (HOLD, NP) for s in ("S1", "S2")}
-    test_tables = ({s: load(HOLD, s, args.test_model, args.analogs) for s in ("S1", "S2")} if args.test_model
+    tables = {(n, s): load(n, s, args.model, args.analogs, args.entropy) for n in (HOLD, NP) for s in ("S1", "S2")}
+    test_tables = ({s: load(HOLD, s, args.test_model, args.analogs, args.entropy) for s in ("S1", "S2")} if args.test_model
                    else {s: tables[HOLD, s] for s in ("S1", "S2")})
     feats = [f for f in select_features(tables[NP, "S2"]) if not f.startswith(tuple(args.drop))]
     log.info("%d features (dropped prefixes: %s)", len(feats), args.drop or "none")
     ids = np.array(sorted(Split.load(ROOT / "data" / "splits" / f"{HOLD}.npz").truth))
     folds = fold_of(pd.Series(ids))
-    extra = [pd.read_parquet(ROOT / "results" / f"trainframe_{args.model}_{n}.parquet").assign(src=f"sim{i}")
+    extra = [pd.read_parquet(frame_path(args.model, n, args.entropy)).assign(src=f"sim{i}")
              for i, n in enumerate(args.extra_train)]
     extra = [e.assign(weight=e["weight"] * args.extra_weight) for e in extra]
     if extra:
