@@ -58,6 +58,8 @@ GATE_TAU = float(os.environ.get("CASMI_GATE_TAU", "2.0"))
 # Ranker file in the code dataset; probes ship extra rankers next to the default one.
 RANKER_FILE = os.environ.get("CASMI_RANKER", "ranker.txt")
 FP_FILE = os.environ.get("CASMI_FPMODEL", "fpmodel.pt")  # spectrum model shipped in the code dataset
+# Second spectrum model (casmi.abo FPNet bank, comma-separated checkpoints) -> tani2/emb2; empty disables.
+FPNET_FILES = [f for f in os.environ.get("CASMI_FPNET", "").split(",") if f]
 # Second stage: rerank each molecule's top candidates by fragment evidence (casmi.fragments); 0 disables.
 USE_FRAGMENTS = os.environ.get("CASMI_FRAGMENTS", "1") != "0"
 FRAG_BUDGET_S = int(os.environ.get("CASMI_FRAG_BUDGET_S", "5400"))  # notebook limit is 9 h; the rest takes ~15 min
@@ -126,6 +128,38 @@ def spectral_scores(t: pd.DataFrame, packed: np.ndarray, test: pd.DataFrame, q_m
         if dual:
             out["emb"][idx] = embed_structures(senc, bits, dev) @ embs.loc[mol].to_numpy(np.float32)
     log.info("spectral scores (%s) for %d candidates", ", ".join(out), len(t))
+    return out
+
+
+def fpnet_scores(t: pd.DataFrame, test_path: Path) -> dict:
+    """Second-model scores from the FPNet bank (casmi.abo): `tani2` (continuous Tanimoto to sigmoid of the
+    molecule logits) and `emb2` (candidate bits . logits), as in scripts/score_candidates_fpnet.py."""
+    import torch
+
+    ensure_rdkit()
+    from casmi.abo import fpnet
+    from casmi.abo.fingerprints import selected_packed
+    from casmi.abo.inference import molecule_logits, read_spectra
+    from casmi.fingerprints import tanimoto_to_probs
+
+    start = time.time()
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    bank = fpnet.ModelBank([str(CODE / f) for f in FPNET_FILES], dev)
+    spectra = read_spectra(test_path)
+    ids = pd.read_parquet(test_path, columns=["molecule_id"])["molecule_id"].to_numpy()
+    z = molecule_logits(bank, spectra, {m: np.flatnonzero(ids == m) for m in np.unique(ids)})
+    log.info("fpnet logits for %d molecules (%s, %.0fs)", len(z), dev, time.time() - start)
+    fp_bits = np.load(CODE / "fp_bits.npy")
+    packed = selected_packed(t["smiles"].fillna("").tolist(), fp_bits, n_jobs=os.cpu_count() or 1)
+    log.info("fpnet candidate bits: %d rows x %d bits (%.0fs)", len(packed), bank.nbits, time.time() - start)
+    out = {"tani2": np.full(len(t), np.nan, np.float32), "emb2": np.full(len(t), np.nan, np.float32)}
+    for mol, idx in t.groupby("molecule_id", sort=False).indices.items():
+        if mol not in z:
+            continue
+        bits = np.unpackbits(packed[idx], axis=1)[:, : bank.nbits].astype(np.float32)
+        zm = z[mol].astype(np.float32)
+        out["tani2"][idx] = tanimoto_to_probs(1.0 / (1.0 + np.exp(-np.clip(zm, -30, 30))), bits)
+        out["emb2"][idx] = bits @ zm
     return out
 
 
@@ -242,8 +276,10 @@ def main() -> None:
             t = t.assign(**spectral_scores(t, packed, test, q_mz, q_int))
         if use_analogs:
             t = t.assign(**analog_features(t, packed, structures, test, q_mz, q_int))
+    if FPNET_FILES:
+        t = t.assign(**fpnet_scores(t, COMP / "test.parquet"))
     t = add_features(t)
-    for col in ("tani", "emb", "ana_max"):
+    for col in ("tani", "emb", "ana_max", "tani2"):
         if col in booster.feature_name() and t[col].isna().all():
             raise RuntimeError(f"{RANKER_FILE} expects {col} scores but fpmodel.pt does not provide them")
     if os.environ.get("CASMI_DUMP"):  # local debugging: the full feature table
