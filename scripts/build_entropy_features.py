@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from build_candidate_fps import structure_ids  # noqa: E402
 
 from casmi.data import INTERIM_DIR, ROOT, load_train_meta  # noqa: E402
-from casmi.entropy_features import analog_lists, library_features, weighted_tanimoto  # noqa: E402
+from casmi.entropy_features import ANA_COLS, LIB_COLS, candidate_features  # noqa: E402
 from casmi.fingerprints import N_BITS  # noqa: E402
 from casmi.fusion import expected_ranks, mrr_from_ranks  # noqa: E402
 from casmi.splits import KEY, Split  # noqa: E402
@@ -31,27 +31,6 @@ from casmi.splits import KEY, Split  # noqa: E402
 log = logging.getLogger(__name__)
 RESULTS = ROOT / "results"
 SPLITS = ROOT / "data" / "splits"
-LIB_COLS = ("ent_max", "ent_hyb", "ent_mean")
-ANA_COLS = ("eana_max", "eana_w3", "eana_w6", "eana_best")
-
-
-def analog_features(t: pd.DataFrame, ana: pd.DataFrame, cand_fp, train_fp, fp_row: pd.Series) -> pd.DataFrame:
-    """ANA_COLS for the rows of table `t` (needs an `fp` column of candidate fingerprint positions)."""
-    out = {c: np.full(len(t), np.nan, dtype=np.float32) for c in ANA_COLS}
-    ana = ana[ana["key"].isin(fp_row.index)]
-    by_mol = {m: g for m, g in ana.groupby("molecule_id", sort=False)}
-    for mol, idx in t.groupby("molecule_id", sort=False).indices.items():
-        g = by_mol.get(mol)
-        if g is None:
-            continue
-        cbits = np.unpackbits(cand_fp[t["fp"].to_numpy()[idx]], axis=1)[:, :N_BITS]
-        abits = np.unpackbits(np.asarray(train_fp[fp_row[g["key"]].to_numpy()]), axis=1)[:, :N_BITS]
-        mx, w = weighted_tanimoto(cbits, abits, g["sim"].to_numpy(), powers=(3, 6))
-        out["eana_max"][idx], out["eana_w3"][idx], out["eana_w6"][idx] = mx, w[3], w[6]
-        out["eana_best"][idx] = float(g["sim"].max())
-    return pd.DataFrame(out, index=t.index)
-
-
 def standalone(t: pd.DataFrame, col: str, n: int) -> float:
     score = t[col].fillna(-1.0).to_numpy()
     return mrr_from_ranks(expected_ranks(t["molecule_id"].to_numpy(), score, t["hit"].to_numpy()), n)
@@ -81,22 +60,16 @@ def main() -> None:
             win = cache[cache["kind"] == "win"]
             if scen == "S2":
                 win = win[np.isin(win["ref_row"], split.reference_rows(meta, "S2"))]
-            lib = library_features(win, q_mol, ref_key)
-            lib["ik14"] = lib["key"].map(raw_key).fillna(lib["key"])
-            lib = lib.groupby(["molecule_id", "ik14"], as_index=False)[list(LIB_COLS)].max()
             t = pd.read_parquet(RESULTS / f"table_{name}_{scen}.parquet",
                                 columns=["molecule_id", "ik14", "part", "row", "lib_key", "cos", "hit"])
             sid = structure_ids(t).to_numpy().astype(str)
             pos = np.minimum(np.searchsorted(cand_keys, sid), len(cand_keys) - 1)
             if not (cand_keys[pos] == sid).all():
                 raise ValueError(f"{name}: candidate fingerprints are stale; rerun build_candidate_fps.py")
-            t["fp"] = pos
-            t = t.merge(lib, on=["molecule_id", "ik14"], how="left")
-            # The cache's analog rows skip the query's own structure; its spectra (same mass) are all in the
-            # window rows, so the union matches an unfiltered search, as at test time (class 1 sees itself).
-            pool = pd.concat([cache[cache["kind"] == scen], win]).drop_duplicates(["q_row", "ref_row"])
-            ana = analog_lists(pool, q_mol, ref_key.where(ref_key.isin(fp_row.index)), args.n_analogs)
-            t = pd.concat([t, analog_features(t, ana, cand_fp, train_fp, fp_row)], axis=1)
+            feats = candidate_features(t["molecule_id"].to_numpy(), t["ik14"].to_numpy(), cand_fp[pos], win,
+                                       cache[cache["kind"] == scen], q_mol, ref_key, raw_key, fp_row.index,
+                                       lambda ks: train_fp[fp_row[ks].to_numpy()], args.n_analogs, N_BITS)
+            t = pd.concat([t, feats], axis=1)
             t = t.sort_values("molecule_id", kind="stable").reset_index(drop=True)
             n = len(split.truth)
             msg = {c: round(standalone(t, c, n), 4) for c in ("cos",) + LIB_COLS + ANA_COLS[:3]}

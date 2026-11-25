@@ -7,6 +7,8 @@ query's most similar spectra at any mass, weighted by spectral similarity to a p
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 import pandas as pd
 
@@ -53,3 +55,39 @@ def weighted_tanimoto(cand_bits: np.ndarray, analog_bits: np.ndarray, sims: np.n
         w = np.asarray(sims, dtype=np.float32) ** p
         out[p] = (tani @ w / max(float(w.sum()), 1e-12)).astype(np.float32)
     return tani.max(1).astype(np.float32), out
+
+
+LIB_COLS = ("ent_max", "ent_hyb", "ent_mean")
+ANA_COLS = ("eana_max", "eana_w3", "eana_w6", "eana_best")
+
+
+def candidate_features(mol: np.ndarray, ik14: np.ndarray, cand_packed: np.ndarray, win: pd.DataFrame,
+                       analog_rows: pd.DataFrame, q_mol: pd.Series, ref_key: pd.Series, raw_key: pd.Series,
+                       fp_keys: pd.Index, analog_packed: Callable[[np.ndarray], np.ndarray],
+                       n_analogs: int, n_bits: int) -> pd.DataFrame:
+    """LIB_COLS + ANA_COLS for candidate rows (mol, ik14, cand_packed aligned), shared by CV and Kaggle.
+
+    win / analog_rows: search records (casmi.entropy.search_records) the scenario allows; q_mol maps a
+    query row to its molecule, ref_key a reference row to its metric key, raw_key a metric key to the
+    raw InChIKey14 candidates use. Analogs come from analog_rows ∪ win (the window holds the query's
+    own structure, which a test-time search also sees), restricted to keys in fp_keys;
+    analog_packed(keys) returns their packed fingerprints."""
+    lib = library_features(win, q_mol, ref_key)
+    lib["ik14"] = lib["key"].map(raw_key).fillna(lib["key"])
+    lib = lib.groupby(["molecule_id", "ik14"], as_index=False)[list(LIB_COLS)].max()
+    out = pd.DataFrame({"molecule_id": mol, "ik14": ik14}).merge(lib, on=["molecule_id", "ik14"], how="left")
+    pool = pd.concat([analog_rows, win]).drop_duplicates(["q_row", "ref_row"])
+    ana = analog_lists(pool, q_mol, ref_key.where(ref_key.isin(fp_keys)), n_analogs)
+    for c in ANA_COLS:
+        out[c] = np.float32(np.nan)
+    by_mol = {m: g for m, g in ana.groupby("molecule_id", sort=False)}
+    for m, idx in out.groupby("molecule_id", sort=False).indices.items():
+        g = by_mol.get(m)
+        if g is None:
+            continue
+        cbits = np.unpackbits(cand_packed[idx], axis=1)[:, :n_bits]
+        abits = np.unpackbits(np.asarray(analog_packed(g["key"].to_numpy())), axis=1)[:, :n_bits]
+        mx, w = weighted_tanimoto(cbits, abits, g["sim"].to_numpy(), powers=(3, 6))
+        pos = out.columns.get_indexer(list(ANA_COLS))
+        out.iloc[idx, pos] = np.column_stack([mx, w[3], w[6], np.full(len(idx), g["sim"].max(), np.float32)])
+    return out[list(LIB_COLS + ANA_COLS)].astype(np.float32)

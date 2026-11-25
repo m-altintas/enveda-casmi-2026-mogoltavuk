@@ -23,7 +23,7 @@ import pandas as pd
 
 from casmi.chem import neutral_mass
 from casmi.data import PEAKS_INT, PEAKS_MZ, ROOT, STRUCTURE_MASS, load_train_meta
-from casmi.entropy import EntropyIndex, top_rows
+from casmi.entropy import EntropyIndex, search_records
 from casmi.splits import KEY, Split
 
 log = logging.getLogger(__name__)
@@ -50,23 +50,10 @@ def split_records(idx: EntropyIndex, lib_rows: np.ndarray, meta, mz, it, split: 
     mol_mass = molecule_mass(meta, split.query_rows)
     mode = meta["ionization_mode"].astype(str).to_numpy()
     q_rows = split.query_rows[mode[split.query_rows] == mode[lib_rows[0]]]
-    prec = meta["precursor_mz"].to_numpy()
-    out = []
-    for n, q in enumerate(q_rows):
-        s = idx.search(prec[q], mz[q], it[q])
-        mass = mol_mass.get(keys[q], np.nan)
-        win = np.flatnonzero(allowed["S1"] & (np.abs(lib_mass - mass) <= mass * ppm * 1e-6)) if np.isfinite(mass) else []
-        groups = [("win", np.asarray(win, dtype=np.int64))]
-        other = lib_keys != keys[q]
-        for scen, ok in allowed.items():
-            rows = np.union1d(top_rows(s["open"], ok & other, k), top_rows(s["hybrid"], ok & other, k))
-            groups.append((scen, rows))
-        for kind, rows in groups:
-            out.append(pd.DataFrame({"q_row": np.int32(q), "ref_row": lib_rows[rows].astype(np.int32), "kind": kind,
-                                     "open": s["open"][rows], "hybrid": s["hybrid"][rows]}))
-        if n % 1000 == 0:
-            log.info("%s: %d/%d queries", split.name, n, len(q_rows))
-    return pd.concat(out, ignore_index=True) if out else pd.DataFrame()
+    log.info("%s: %d queries", split.name, len(q_rows))
+    return search_records(idx, lib_rows, lib_mass, q_rows, meta["precursor_mz"].to_numpy()[q_rows], mz[q_rows], it[q_rows],
+                          mol_mass.reindex(keys[q_rows]).to_numpy(), allowed["S1"], allowed, k, ppm,
+                          lib_keys=lib_keys, q_keys=keys[q_rows])
 
 
 def main() -> None:
