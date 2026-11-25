@@ -26,6 +26,8 @@ def main() -> None:
     ap.add_argument("--fp-model", default=FP_MODEL, help="model file stem under models/, or 'none'")
     ap.add_argument("--extra-models", nargs="*", default=[], help="more spectrum models, shipped as <stem>.pt (probes)")
     ap.add_argument("--extra-rankers", nargs="*", default=[], help="more model stems, shipped as <stem>.txt (probes)")
+    ap.add_argument("--fpnet-models", nargs="*", default=[],
+                    help="FPNet (casmi.abo) checkpoint stems under models/, shipped as <stem>.pt with fp_bits.npy")
     ap.add_argument("--out", default=str(OUT))
     args = ap.parse_args()
     out = Path(args.out)
@@ -46,6 +48,10 @@ def main() -> None:
     for stem in args.extra_models:
         shutil.copy(ROOT / "models" / f"{stem}.pt", out / f"{stem}.pt")
     shutil.copy(ROOT / "data" / "interim" / "mfp_bits.npy", out / "mfp_bits.npy")  # casmi.multifp columns
+    for stem in args.fpnet_models:
+        shutil.copy(ROOT / "models" / f"{stem}.pt", out / f"{stem}.pt")
+    if args.fpnet_models:  # FPNet target columns (public casmi26-v2-pool `fp_bits.npy`)
+        shutil.copy(ROOT / "data" / "external" / "abo-v2-pool" / "fp_bits.npy", out / "fp_bits.npy")
     if args.fp_model != "none":
         shutil.copy(ROOT / "models" / f"{args.fp_model}.pt", out / "fpmodel.pt")
     meta = {"title": "casmi-mogoltavuk-code", "id": SLUG, "licenses": [{"name": "other"}]}
