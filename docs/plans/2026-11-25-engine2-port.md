@@ -56,3 +56,13 @@ About 2-3 days to gate B. No RunPod needed unless E3 is RAM-bound.
 - **Correlated errors:** Engine 2 shares FPNet with Engine 1 (tani2/emb2), so decorrelation may be
   smaller than in the core; E8 decides before any fusion work.
 - **Kaggle runtime:** the core allowed the engine 4 h; our kernel already uses ~3 h.
+
+## Results log
+
+| Date | Step | Result | Next |
+|---|---|---|---|
+| 2026-11-25 | E3 channels, np / holdout / sim k0-k2, both scenarios | 0.25-0.27 s per spectrum (numba, 12 cores), peak RSS ~7.4 GB; leakage asserts pass; the S2 rule removes 164-468 pool structures per split | E5-E6 |
+| 2026-11-25 | E5-E6 rows | holdout 301,357 rows (31 + 54 features); answer in the candidate list S1 1,825 / S2 1,398 of 2,000 molecules (91% / 70%) | E7 |
+| 2026-11-25 | E7 rankers, holdout two-fold (~4 min a fold) | plain S1 0.790, S2 0.493; **calibrated 0.354** (pv bag alone 0.354, ours alone 0.332). **Gate A passed** (doc-free reference 0.288; Engine 1 v13 0.363) | E8-E9 |
+| 2026-11-25 | E8 error overlap vs Engine 1 (`_oofentbag`, frag w 0.3) | per-molecule RR correlation S1 0.76, S2 0.41; top-1 only in E1 / only in E2: S1 130 / 156, S2 551 / 135; oracle max S1 0.835, S2 0.744 | E9 |
+| 2026-11-25 | E9 RRF `1/(k+r1) + w/(k+r2)` on the key, (w, k) picked on one fold and scored on the other (`scripts/fuse_engines.py`) | E1 alone 0.363, **fused 0.401, paired CI [+0.029, +0.048]**; S1 0.791, S2 0.684. Flat for k <= 1 and w 0.5-0.75 (0.400-0.404); deployed w 0.5, k 0.5. **Gate B passed** | E10 |
