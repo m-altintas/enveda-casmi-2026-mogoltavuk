@@ -30,6 +30,15 @@ def padded_to_peaks(mz: np.ndarray, intensity: np.ndarray) -> np.ndarray:
     return np.stack([np.asarray(mz)[keep], np.asarray(intensity)[keep]], 1).astype(np.float32)
 
 
+def top_rows(scores: np.ndarray, allowed: np.ndarray, k: int) -> np.ndarray:
+    """Positions of the k highest positive scores among `allowed` positions, best first."""
+    s = np.where(allowed, scores, 0.0)
+    kk = min(k, len(s))
+    part = np.argpartition(-s, kk - 1)[:kk] if kk else np.array([], dtype=np.int64)
+    part = part[s[part] > 0]
+    return part[np.argsort(-s[part], kind="stable")]
+
+
 class EntropyIndex:
     """Flash entropy indices over padded (n, k) peak arrays with per-row precursor m/z."""
 
