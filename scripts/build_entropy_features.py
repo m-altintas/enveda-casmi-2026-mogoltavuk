@@ -92,7 +92,10 @@ def main() -> None:
                 raise ValueError(f"{name}: candidate fingerprints are stale; rerun build_candidate_fps.py")
             t["fp"] = pos
             t = t.merge(lib, on=["molecule_id", "ik14"], how="left")
-            ana = analog_lists(cache[cache["kind"] == scen], q_mol, ref_key.where(ref_key.isin(fp_row.index)), args.n_analogs)
+            # The cache's analog rows skip the query's own structure; its spectra (same mass) are all in the
+            # window rows, so the union matches an unfiltered search, as at test time (class 1 sees itself).
+            pool = pd.concat([cache[cache["kind"] == scen], win]).drop_duplicates(["q_row", "ref_row"])
+            ana = analog_lists(pool, q_mol, ref_key.where(ref_key.isin(fp_row.index)), args.n_analogs)
             t = pd.concat([t, analog_features(t, ana, cand_fp, train_fp, fp_row)], axis=1)
             t = t.sort_values("molecule_id", kind="stable").reset_index(drop=True)
             n = len(split.truth)
