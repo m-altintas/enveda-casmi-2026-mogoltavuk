@@ -28,3 +28,13 @@ def test_matches_published_pool_fp() -> None:
     ref = np.load(POOL / "pool_fp.npy", mmap_mode="r")[np.sort(rows)]
     order = np.argsort(rows)
     assert np.array_equal(ours[order], ref)
+
+
+def test_streamed_write_matches_in_memory(tmp_path: Path) -> None:
+    smiles = ["CCO", "c1ccccc1O", "bad", "CC(=O)N"] * 3
+    bits = np.arange(0, FP_RAW_BITS, 7)
+    from casmi.abo.fingerprints import write_selected_packed
+
+    empty = write_selected_packed(tmp_path / "x.npy", smiles, bits, n_jobs=2, chunk=5)
+    assert empty == 3
+    assert np.array_equal(np.load(tmp_path / "x.npy"), selected_packed(smiles, bits))
