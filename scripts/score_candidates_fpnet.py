@@ -74,6 +74,8 @@ def main() -> None:
     ap.add_argument("--models", nargs="+", required=True, help="checkpoint stems in models/")
     ap.add_argument("--name", required=True, help="output tag: results/cands_<name>_<split>.parquet")
     ap.add_argument("--splits", nargs="+", default=["np_examples", "holdout_2000_s0"])
+    ap.add_argument("--logits-only", action="store_true",
+                    help="only write the molecule logits to results/fpnetz_<name>_<split>.npz (keys, z), e.g. for Engine 2")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -86,6 +88,10 @@ def main() -> None:
         mol_rows = {k: rows[keys == k] for k in np.unique(keys)}
         z = molecule_logits(bank, cache, mol_rows)
         log.info("%s: logits for %d molecules", name, len(z))
+        if args.logits_only:
+            mols = sorted(z)
+            np.savez(RESULTS / f"fpnetz_{args.name}_{name}.npz", keys=np.array(mols), z=np.stack([z[m] for m in mols]))
+            continue
         res = score_split(name, z, bank.nbits)
         res.to_parquet(RESULTS / f"cands_{args.name}_{name}.parquet")
         log.info("%s: %d rows scored", name, len(res))
