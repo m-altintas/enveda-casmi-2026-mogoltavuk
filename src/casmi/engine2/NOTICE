@@ -1,0 +1,14 @@
+Engine 2 ("our engine", two-ranker + BIO + AFIX) of the public CASMI 2026 core, ported verbatim.
+
+Source: the frozen payload `FROZEN_B64` (SHA-256 d1e757c2...) in the Kaggle notebook
+`casmi26-0-495-what-moved-the-board-60-arms`, cell 32, `ENG_FILES`, which embeds the engine of
+dmitriigluzdov/casmi-26-from-spectra-to-structures (built on canqiang/casmi26-e006...). That notebook
+declares Apache-2.0 for its code; `pv.py` is prvsiyan's public analog-propagation components (marked
+"copied verbatim where possible"), with additions marked `# ADDED`.
+
+Files:
+- pv.py      <- ENG_FILES['pv.py'], unchanged
+- engine.py  <- ENG_FILES['casmi_engine.py'], with `import pv` made package-relative
+
+Any later change to these files is ours and is listed in git history. Upstream datasets, model weights and
+candidate catalogues keep their own licences; none are copied here.

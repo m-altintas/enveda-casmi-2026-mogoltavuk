@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import numpy as np
@@ -74,6 +75,10 @@ ANALOG_K, ANALOG_N = 20, 10  # analog spectra per query spectrum, analog structu
 # Entropy stage (casmi.entropy): analog rows kept per query and method (CV keeps 500 of other structures; a
 # larger k here covers the query's own structure too), analog structures per molecule (as in CV).
 ENTROPY_K, ENTROPY_N = int(os.environ.get("CASMI_ENTROPY_K", "2000")), 20
+# Engine 2 (casmi.engine2.runtime): rows file in the code dataset its rankers are fitted on, empty disables;
+# fused with this ranker's order by 1/(k + r1) + w/(k + r2) on the metric key.
+E2_ROWS = os.environ.get("CASMI_E2_ROWS", "")
+E2_W, E2_K = float(os.environ.get("CASMI_E2_W", "0.5")), float(os.environ.get("CASMI_E2_K", "0.5"))  # fuse_engines.py
 _TRAIN_PEAKS: dict = {}
 
 
@@ -206,7 +211,7 @@ def spectral_scores(t: pd.DataFrame, packed: np.ndarray, test: pd.DataFrame, q_m
     return out
 
 
-def fpnet_scores(t: pd.DataFrame, test_path: Path) -> dict:
+def fpnet_scores(t: pd.DataFrame, test_path: Path) -> tuple[dict, dict]:
     """Second-model scores from the FPNet bank (casmi.abo): `tani2` (continuous Tanimoto to sigmoid of the
     molecule logits) and `emb2` (candidate bits . logits), as in scripts/score_candidates_fpnet.py."""
     import torch
@@ -235,7 +240,7 @@ def fpnet_scores(t: pd.DataFrame, test_path: Path) -> dict:
         zm = z[mol].astype(np.float32)
         out["tani2"][idx] = tanimoto_to_probs(1.0 / (1.0 + np.exp(-np.clip(zm, -30, 30))), bits)
         out["emb2"][idx] = bits @ zm
-    return out
+    return out, z
 
 
 def analog_features(t: pd.DataFrame, packed: np.ndarray, structures: pd.DataFrame, test: pd.DataFrame,
@@ -307,6 +312,33 @@ def fragment_stage(t: pd.DataFrame, score: np.ndarray, test: pd.DataFrame, q_mz:
     return rerank(t["molecule_id"].to_numpy(), score, fragw, FRAG_W)
 
 
+def engine2_fused(t: pd.DataFrame, structures: pd.DataFrame, zlog: dict) -> pd.DataFrame:
+    """Engine 2 candidates fused with this ranker's order; returns the fused table and its scores."""
+    if not zlog:
+        raise RuntimeError("Engine 2 rankers were fitted with FPNet logits: set CASMI_FPNET")
+    sys.modules.setdefault("pv_fp", types.SimpleNamespace(molecule_logits=lambda *a, **k: None))
+    from casmi.engine2 import runtime
+
+    _TRAIN_PEAKS.clear()  # the engine loads its own raw-peak library (~3.5 GB)
+    start = time.time()
+    pool = runtime.PoolByKey(CODE / "abo-v2-pool")
+    smi = pd.read_parquet(COMP / "train.parquet", columns=["normalized_smiles"])["normalized_smiles"]
+    row_keys = smi.map(structures["ik14c"].groupby(level=0).first()).to_numpy(dtype=object)
+    recs = runtime.channels(COMP / "test.parquet", COMP / "train.parquet", row_keys, pool)
+    pvm, ours = runtime.fit_rankers(CODE / E2_ROWS)
+    e2 = runtime.score(recs, pool, zlog, pvm, ours, os.cpu_count() or 1)
+    e1 = t.rename(columns={"ik14": "key"})[["molecule_id", "key", "smiles", "score"]]
+    if os.environ.get("CASMI_E2_DUMP"):  # local debugging: both engines' tables
+        e1.to_parquet(os.environ["CASMI_E2_DUMP"] + "_e1.parquet"), e2.to_parquet(os.environ["CASMI_E2_DUMP"] + "_e2.parquet")
+    f = runtime.fuse(e1, e2, E2_W, E2_K)
+    log.info("engine2 fused (w %.2f, k %.0f): %d rows, %d engine-2-only, %.0fs", E2_W, E2_K, len(f),
+             int((~f.set_index(["molecule_id", "key"]).index.isin(e1.set_index(["molecule_id", "key"]).index)).sum()),
+             time.time() - start)
+    f = f.sort_values("molecule_id", kind="stable").reset_index(drop=True)
+    f["cos"] = np.nan  # the library gate stays off on fused rows (CV fused without it)
+    return f, f["fused"].to_numpy()
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     structures = pd.read_parquet(CODE / "structures.parquet").set_index("normalized_smiles")
@@ -348,8 +380,10 @@ def main() -> None:
         if use_entropy:
             feats = entropy_features(t, packed, structures, test, q_mz, q_int, masses, raw_key)
             t = t.assign(**{c: feats[c].to_numpy() for c in feats.columns})
+    zlog: dict = {}
     if FPNET_FILES:
-        t = t.assign(**fpnet_scores(t, COMP / "test.parquet"))
+        cols, zlog = fpnet_scores(t, COMP / "test.parquet")
+        t = t.assign(**cols)
     t = add_features(t)
     for col in ("tani", "emb", "ana_max", "tani2", "ent_max", "eana_w3"):
         if col in booster.feature_name() and t[col].isna().all():
@@ -365,6 +399,11 @@ def main() -> None:
             score = fragment_stage(t, score, test, q_mz, q_int)
         except Exception:  # noqa: BLE001 - fall back to the ranker order rather than lose the submission
             log.exception("fragment stage failed; keeping the ranker scores")
+    if E2_ROWS and not POP_ONLY:  # fused on the order the CV fusion saw: ranker + fragments, before layout/gate
+        try:
+            t, score = engine2_fused(t.assign(score=score), structures, zlog)
+        except Exception:  # noqa: BLE001 - keep Engine 1 alone rather than lose the submission
+            log.exception("engine2 stage failed; keeping the engine 1 order")
     if LAYOUT == "pool_first":
         from casmi.layout import pool_first, pool_mask
 
