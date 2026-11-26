@@ -80,6 +80,10 @@ ENTROPY_K, ENTROPY_N = int(os.environ.get("CASMI_ENTROPY_K", "2000")), 20
 E2_ROWS = os.environ.get("CASMI_E2_ROWS", "")
 E2_W, E2_K = float(os.environ.get("CASMI_E2_W", "0.5")), float(os.environ.get("CASMI_E2_K", "0.5"))  # fuse_engines.py
 _TRAIN_PEAKS: dict = {}
+# Class-3 generation (casmi.generate): best f·z product of edited analog structures at this slot; 0 disables.
+GEN_SLOT = int(os.environ.get("CASMI_GEN_SLOT", "0"))
+GEN_BUDGET_S = int(os.environ.get("CASMI_GEN_BUDGET_S", "2700"))
+_ANALOGS: dict = {}  # analog_features -> generated_stage: analog table and analog SMILES
 
 
 def ensure_rdkit() -> None:
@@ -256,6 +260,7 @@ def analog_features(t: pd.DataFrame, packed: np.ndarray, structures: pd.DataFram
                        ref["ik14c"].to_numpy(), ref["ionization_mode"].astype(str).to_numpy(), ref_mz, ref_int,
                        k=ANALOG_K, n=ANALOG_N)
     smiles = ref[ref["ik14c"].isin(set(ana["key"]))].groupby("ik14c")["normalized_smiles"].min()
+    _ANALOGS.update(table=ana, smiles=smiles)
     fps = dict(zip(smiles.index, morgan_packed(smiles.tolist())))
     log.info("analogs: %d molecules, %d structures, median best cos %.3f", ana["molecule_id"].nunique(), len(fps),
              ana.groupby("molecule_id")["cos"].max().median() if len(ana) else float("nan"))
@@ -339,6 +344,45 @@ def engine2_fused(t: pd.DataFrame, structures: pd.DataFrame, zlog: dict) -> pd.D
     return f, f["fused"].to_numpy()
 
 
+def _generate_one(args):
+    from casmi.generate import generate
+
+    mol, parents, target, deadline = args
+    return mol, generate(parents, target, ppm=10.0, depth=2, deadline=deadline)
+
+
+def generated_stage(ranked: dict, masses: dict, zlog: dict) -> dict:
+    """Insert each molecule's best generated class-3 candidate (casmi.generate) at GEN_SLOT, unless its key
+    is already in the list. Parents are the molecule's analog structures from analog_features."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    from rdkit import Chem
+
+    from casmi.generate import best_product, insert_at, key14
+
+    if not _ANALOGS or not zlog:
+        raise RuntimeError("generation needs the analog table and FPNet logits")
+    start = time.time()
+    ana, smiles = _ANALOGS["table"], _ANALOGS["smiles"]
+    jobs = [(m, [smiles[k] for k in g["key"] if k in smiles.index], float(masses[m]), start + GEN_BUDGET_S)
+            for m, g in ana.groupby("molecule_id") if m in ranked and np.isfinite(masses.get(m, np.nan))]
+    fp_bits = np.load(CODE / "fp_bits.npy")
+    out, n_ins, n_found = dict(ranked), 0, 0
+    with ProcessPoolExecutor(os.cpu_count() or 1) as ex:
+        for mol, found in ex.map(_generate_one, jobs, chunksize=1):
+            n_found += bool(found)
+            if not found or mol not in zlog:
+                continue
+            have = {key14(m) for m in (Chem.MolFromSmiles(s) for s in ranked[mol]) if m is not None}
+            best = best_product(found, zlog[mol], fp_bits, exclude=have)
+            if best is not None:
+                out[mol] = insert_at(ranked[mol], best[1], GEN_SLOT, MAX_RANK)
+                n_ins += 1
+    log.info("generation: %d molecules with analogs, %d with products, %d inserted at slot %d (%.0fs)",
+             len(jobs), n_found, n_ins, GEN_SLOT, time.time() - start)
+    return out
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     structures = pd.read_parquet(CODE / "structures.parquet").set_index("normalized_smiles")
@@ -420,6 +464,11 @@ def main() -> None:
     ranked = {m: [] for m in ids}  # molecules without any candidate still get filled below
     ranked.update({m: g["smiles"].head(MAX_RANK).tolist() for m, g in t.groupby("molecule_id", sort=True)})
     log.info("candidates: %d rows, molecules with candidates %d", len(t), len(ranked))
+    if GEN_SLOT:
+        try:
+            ranked = generated_stage(ranked, masses.to_dict(), zlog)
+        except Exception:  # noqa: BLE001 - keep the scored lists rather than lose the submission
+            log.exception("generation stage failed; keeping the scored lists")
 
     pool = structures.reset_index().dropna(subset=["mass"]).drop_duplicates("ik14c")[["normalized_smiles", "mass"]]
     ranked = fill_by_mass(ranked, masses.to_dict(), pool.rename(columns={"normalized_smiles": "smiles"}))
