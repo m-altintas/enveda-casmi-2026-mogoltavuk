@@ -30,7 +30,7 @@ from casmi.fingerprints import N_BITS  # noqa: E402
 from casmi.splits import KEY, Split  # noqa: E402
 
 
-def select_rows(meta: pd.DataFrame, split_name: str, n_mol: int, n_ref: int, seed: int):
+def select_rows(meta: pd.DataFrame, split_name: str, n_mol: int, n_ref: int, seed: int, ref_from: Path | None = None):
     split = Split.load(ROOT / "data" / "splits" / f"{split_name}.npz")
     keys = meta[KEY].to_numpy()
     pos = meta["ionization_mode"].astype(str).to_numpy() == "positive"
@@ -42,8 +42,19 @@ def select_rows(meta: pd.DataFrame, split_name: str, n_mol: int, n_ref: int, see
     q_rows = q_rows[np.isin(keys[q_rows], mols)]
     ref_rows = split.reference_rows(meta, "S2")
     ref_rows = ref_rows[pos[ref_rows] & pd.notna(keys[ref_rows])]
+    if ref_from is not None:
+        old = np.load(ref_from / "ref.npz")["rows"]
+        return q_rows, old[np.isin(old, ref_rows)]
     ref_rows = np.sort(rng.choice(ref_rows, min(n_ref, len(ref_rows)), replace=False))
     return q_rows, ref_rows
+
+
+def reuse_refs(ref_from: Path, ref_rows: np.ndarray, work: Path) -> None:
+    """Copy the earlier run's reference peaks and embeddings, restricted to `ref_rows`."""
+    z = np.load(ref_from / "ref.npz")
+    keep = np.isin(z["rows"], ref_rows)
+    np.savez(work / "ref.npz", **{k: z[k][keep] for k in ("rows", "mz", "it", "prec")})
+    np.save(work / "ref_emb.npy", np.load(ref_from / "ref_emb.npy")[keep])
 
 
 def tanimoto(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -101,16 +112,20 @@ def main() -> None:
     ap.add_argument("--n-analogs", type=int, default=10)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--work", type=Path, required=True)
+    ap.add_argument("--ref-from", type=Path, help="reuse an earlier work dir's references and embeddings, "
+                    "keeping only rows that are S2 references for this split (prep then embeds queries only)")
     a = ap.parse_args()
     a.work.mkdir(parents=True, exist_ok=True)
     meta = load_train_meta()
-    q_rows, ref_rows = select_rows(meta, a.split, a.n_mol, a.n_ref, a.seed)
+    q_rows, ref_rows = select_rows(meta, a.split, a.n_mol, a.n_ref, a.seed, a.ref_from)
     print(f"queries {len(q_rows)} spectra, reference {len(ref_rows)} spectra", flush=True)
     mz = np.load(PEAKS_MZ, mmap_mode="r")
     it = np.load(PEAKS_INT, mmap_mode="r")
     prec = meta["precursor_mz"].to_numpy(np.float64)
     if a.step == "prep":
-        for name, rows in (("query", q_rows), ("ref", ref_rows)):
+        if a.ref_from is not None:
+            reuse_refs(a.ref_from, ref_rows, a.work)
+        for name, rows in (("query", q_rows),) + ((("ref", ref_rows),) if a.ref_from is None else ()):
             np.savez(a.work / f"{name}.npz", rows=rows, mz=np.asarray(mz[rows]), it=np.asarray(it[rows]), prec=prec[rows])
         return
 
