@@ -27,7 +27,7 @@ from casmi.data import ROOT  # noqa: E402
 from casmi.splits import Split  # noqa: E402
 
 log = logging.getLogger(__name__)
-LB = {"pop": 0.110, "base": 0.302, "full": 0.317, "nodoc_full": 0.295, "v12": 0.354, "v13": 0.373, "v14": 0.376}
+LB = {"pop": 0.110, "base": 0.302, "full": 0.317, "nodoc_full": 0.295, "v12": 0.354, "v13": 0.373, "v14": 0.376, "e2only": 0.336}
 
 
 def fused_rr(ids: np.ndarray, w: float, k: float, e2only: bool = False) -> tuple[np.ndarray, np.ndarray]:
@@ -70,8 +70,8 @@ def main() -> None:
          "nodoc_full": as_arr(oof_rr("_oofnodoc", ids, "frag_oofnodoc.parquet")),
          "v12": e1_rr(ids, "_oofmfp_fpnetabo2sim3t", "frag_oofmfp_fpnetabo2sim3t.parquet", 0.3),
          "v13": e1_rr(ids, "_oofentbag", "frag_oofentbag.parquet", 0.3),
-         "v14": fused_rr(ids, 0.5, 0.5)}
-    extra = {"e2only": fused_rr(ids, 0, 0, e2only=True)}
+         "v14": fused_rr(ids, 0.5, 0.5), "e2only": fused_rr(ids, 0, 0, e2only=True)}
+    extra = {}
     for w in (0.1, 0.25, 0.35, 1.0):
         extra[f"fuse_w{w}"] = fused_rr(ids, w, 0.5)
     rep = {"out_of_window_n": int(out_mask.sum()),
@@ -79,7 +79,7 @@ def main() -> None:
            "in_window_rr": {k: float((0.2 * a[0] + 0.8 * a[1])[~out_mask].mean()) for k, a in {**S, **extra}.items()},
            "fits": []}
     betas, alphas, zeros = np.arange(0, 1.01, 0.02), np.arange(0, 0.61, 0.01), np.arange(0, 0.61, 0.01)
-    for s1, fit_on in itertools.product((0.1, 0.2, 0.3), (list(LB), [k for k in LB if k != "v14"])):
+    for s1, fit_on in itertools.product((0.1, 0.2, 0.3), (list(LB), [k for k in LB if k not in ("v14", "e2only")], [k for k in LB if k != "e2only"])):
         best = None
         for b in betas:
             wi = tilt_weights(x, b)
