@@ -83,6 +83,7 @@ _TRAIN_PEAKS: dict = {}
 # Class-3 generation (casmi.generate): best f·z product of edited analog structures at this slot; 0 disables.
 GEN_SLOT = int(os.environ.get("CASMI_GEN_SLOT", "0"))
 GEN_BUDGET_S = int(os.environ.get("CASMI_GEN_BUDGET_S", "2700"))
+GEN_ANALOGS = int(os.environ.get("CASMI_GEN_ANALOGS", str(ANALOG_N)))  # parents per molecule (np_examples: 20 > 10)
 _ANALOGS: dict = {}  # analog_features -> generated_stage: analog table and analog SMILES
 
 
@@ -258,9 +259,10 @@ def analog_features(t: pd.DataFrame, packed: np.ndarray, structures: pd.DataFram
     log.info("analog reference: %d spectra", len(ref))
     ana = analog_table(test["molecule_id"].to_numpy(), test["ionization_mode"].astype(str).to_numpy(), q_mz, q_int,
                        ref["ik14c"].to_numpy(), ref["ionization_mode"].astype(str).to_numpy(), ref_mz, ref_int,
-                       k=ANALOG_K, n=ANALOG_N)
+                       k=ANALOG_K, n=max(ANALOG_N, GEN_ANALOGS))
     smiles = ref[ref["ik14c"].isin(set(ana["key"]))].groupby("ik14c")["normalized_smiles"].min()
-    _ANALOGS.update(table=ana, smiles=smiles)
+    _ANALOGS.update(table=ana.groupby("molecule_id", sort=False).head(GEN_ANALOGS), smiles=smiles)
+    ana = ana.groupby("molecule_id", sort=False).head(ANALOG_N).reset_index(drop=True)  # ranker features: as in CV
     fps = dict(zip(smiles.index, morgan_packed(smiles.tolist())))
     log.info("analogs: %d molecules, %d structures, median best cos %.3f", ana["molecule_id"].nunique(), len(fps),
              ana.groupby("molecule_id")["cos"].max().median() if len(ana) else float("nan"))

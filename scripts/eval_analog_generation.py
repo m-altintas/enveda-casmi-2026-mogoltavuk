@@ -22,18 +22,32 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from rdkit import Chem
-from rdkit.Chem import Descriptors
+from rdkit.Chem import AllChem, Descriptors
 
 sys.path.insert(0, str(Path(__file__).parent))
 from build_analog_features import search  # noqa: E402
 
 from casmi.analogs import molecule_analogs  # noqa: E402
+import casmi.generate as G  # noqa: E402
 from casmi.generate import generate, key14  # noqa: E402
 from casmi.data import PEAKS_INT, PEAKS_MZ, ROOT, load_train_meta  # noqa: E402
 from casmi.splits import KEY, Split  # noqa: E402
 
 log = logging.getLogger(__name__)
 RESULTS = ROOT / "results"
+EXTRA_EDITS = {
+    "O-sulfate": "[OX2H1:1][#6:2]>>[#6:2][O:1]S(=O)(=O)O",
+    "O-glucuronide": "[OX2H1:1][#6:2]>>[#6:2][O:1]C1OC(C(=O)O)C(O)C(O)C1O",
+    "O-galloyl": "[OX2H1:1][#6:2]>>[#6:2][O:1]C(=O)c1cc(O)c(O)c(O)c1",
+    "O-coumaroyl": "[OX2H1:1][#6:2]>>[#6:2][O:1]C(=O)C=Cc1ccc(O)cc1",
+    "O-caffeoyl": "[OX2H1:1][#6:2]>>[#6:2][O:1]C(=O)C=Cc1ccc(O)c(O)c1",
+    "O-malonyl": "[OX2H1:1][#6:2]>>[#6:2][O:1]C(=O)CC(=O)O",
+    "hydration": "[C:1]=[C:2]>>[C:1](O)[C:2]",
+    "epoxide": "[C:1]=[C:2]>>[C:1]1O[C:2]1",
+    "N-oxide": "[NX3;H0;!$(NC=O);!$(N-a):1]>>[N+:1][O-]",
+    "methylenedioxy": "[c:1]([OX2H1])[c:2][OX2H1]>>[c:1]1OCO[c:2]1",
+    "C-methyl": "[cH:1]>>[c:1]C",
+}
 def one(args) -> dict:
     mol, truth_smiles, parents, ppm, depth = args
     tm = Chem.MolFromSmiles(truth_smiles)
@@ -54,7 +68,10 @@ def main() -> None:
     ap.add_argument("--ppm", type=float, default=10.0)
     ap.add_argument("--limit", type=int, default=0, help="first N molecules only (timing)")
     ap.add_argument("--workers", type=int, default=12)
+    ap.add_argument("--extra-edits", action="store_true", help="also try EXTRA_EDITS (forked workers inherit them)")
     args = ap.parse_args()
+    if args.extra_edits:
+        G.RXN.update({k: AllChem.ReactionFromSmarts(v) for k, v in EXTRA_EDITS.items()})
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     meta = load_train_meta()
     mz, it = np.load(PEAKS_MZ, mmap_mode="r"), np.load(PEAKS_INT, mmap_mode="r")
@@ -86,7 +103,7 @@ def main() -> None:
     with ProcessPoolExecutor(args.workers) as ex:
         res = pd.DataFrame(list(ex.map(one, jobs, chunksize=1)))
     res = res.merge(ana.groupby("molecule_id")["cos"].max().rename("best_cos"), on="molecule_id", how="left")
-    res.to_parquet(RESULTS / f"eval_analog_generation_{args.split}_d{args.depth}_n{args.n_analogs}.parquet")
+    res.to_parquet(RESULTS / f"eval_analog_generation_{args.split}_d{args.depth}_n{args.n_analogs}{'_x' if args.extra_edits else ''}.parquet")
     log.info("%s: %d molecules, recall %.3f (depth 0 %d, 1 %d, 2 %d), median products %.0f, p90 %.0f, mean %.1fs/mol",
              args.split, len(res), res["hit"].mean(), (res["hit_depth"] == 0).sum(), (res["hit_depth"] == 1).sum(),
              (res["hit_depth"] == 2).sum(), res["n_products"].median(), res["n_products"].quantile(0.9), res["seconds"].mean())
