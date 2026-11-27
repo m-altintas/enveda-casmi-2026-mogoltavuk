@@ -20,7 +20,7 @@ import pandas as pd
 from casmi.data import ROOT
 from casmi.docweight import doc_weights
 from casmi.fusion import expected_ranks, mrr_from_ranks
-from casmi.ranker import ANALOG, ENTROPY, SPECTRAL_MODEL, add_features, select_features, subsample
+from casmi.ranker import ANALOG, DANALOG, ENTROPY, SPECTRAL_MODEL, add_features, select_features, subsample
 from casmi.splits import Split
 
 log = logging.getLogger(__name__)
@@ -41,7 +41,8 @@ def frame_path(model: str | None, name: str, entropy: bool = False):
     return RESULTS / f"trainframe_{model}{'_ent' if entropy else ''}_{name}.parquet"
 
 
-def load(name: str, scenario: str, model: str | None, analogs: bool = False, entropy: bool = False) -> pd.DataFrame:
+def load(name: str, scenario: str, model: str | None, analogs: bool = False, entropy: bool = False,
+         danalogs: bool = False) -> pd.DataFrame:
     t = pd.read_parquet(RESULTS / f"table_{name}_{scenario}.parquet")
     if entropy:
         ent = pd.read_parquet(RESULTS / f"entfeat_{name}_{scenario}.parquet")
@@ -49,6 +50,9 @@ def load(name: str, scenario: str, model: str | None, analogs: bool = False, ent
     if analogs:
         ana = pd.read_parquet(RESULTS / f"analog_{name}_{scenario}.parquet").drop_duplicates(["molecule_id", "ik14"])
         t = t.drop(columns=list(ANALOG), errors="ignore").merge(ana, on=["molecule_id", "ik14"], how="left")
+    if danalogs:
+        dana = pd.read_parquet(RESULTS / f"danalog_{name}_{scenario}.parquet").drop_duplicates(["molecule_id", "ik14"])
+        t = t.drop(columns=list(DANALOG), errors="ignore").merge(dana, on=["molecule_id", "ik14"], how="left")
     if model:
         fp = pd.read_parquet(RESULTS / f"cands_{model}_{name}.parquet")
         fp = fp[["molecule", "ik14"] + [c for c in SPECTRAL_MODEL if c in fp]]
@@ -97,6 +101,7 @@ def main() -> None:
     ap.add_argument("--docweight", action="store_true",
                     help="weight S2 molecules to the class-2 documentation profile (data/interim/doc_target.npz)")
     ap.add_argument("--analogs", action="store_true", help="join results/analog_<split>_<scenario>.parquet")
+    ap.add_argument("--danalogs", action="store_true", help="join results/danalog_<split>_<scenario>.parquet")
     ap.add_argument("--entropy", action="store_true", help="join results/entfeat_<split>_<scenario>.parquet")
     ap.add_argument("--calib-beta", type=float, default=None,
                     help="weight training molecules by casmi.calibration tilt weights with this beta")
@@ -110,10 +115,10 @@ def main() -> None:
     target = np.load(ROOT / "data" / "interim" / "doc_target.npz") if args.docweight else None
     mw = calibration_weights(args.calib_beta) if args.calib_beta is not None else None
 
-    tables = {(n, s): load(n, s, args.model, args.analogs, args.entropy) for n in NAMES for s in ("S1", "S2")}
+    tables = {(n, s): load(n, s, args.model, args.analogs, args.entropy, args.danalogs) for n in NAMES for s in ("S1", "S2")}
     feats = [f for f in select_features(tables[NAMES[0], "S2"]) if not f.startswith(tuple(args.drop))]
     sizes = {n: len(Split.load(SPLITS / f"{n}.npz").truth) for n in NAMES}
-    report = {"features": feats, "mix_s1": MIX_S1, "docweight": args.docweight, "drop": args.drop, "analogs": args.analogs,
+    report = {"features": feats, "mix_s1": MIX_S1, "docweight": args.docweight, "drop": args.drop, "analogs": args.analogs, "danalogs": args.danalogs,
               "entropy": args.entropy,
               "calib_beta": args.calib_beta}
     for train, test in (NAMES, NAMES[::-1]):
