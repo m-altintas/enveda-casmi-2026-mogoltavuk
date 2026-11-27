@@ -8,6 +8,10 @@ analog cosine). The reference set is `Split.reference_rows`, so S2 never sees an
 split structure.
 
 Writes results/analog_<split>_<scenario>.parquet (molecule_id, ik14, ana_max, ana_w, ana_cos).
+
+With --sim dreams the similarity is DreaMS embedding cosine (--emb, from scripts/embed_dreams_ts.py
+over positive train rows), positive mode only, and the output is results/danalog_<split>_<scenario>.parquet
+with columns dana_max, dana_w, dana_cos.
 """
 
 import argparse
@@ -22,7 +26,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).parent))
 from build_candidate_fps import structure_ids  # noqa: E402
 
-from casmi.analogs import analog_scores, empty_top, merge_top, molecule_analogs, top_analogs  # noqa: E402
+from casmi.analogs import analog_scores, dense_top, empty_top, merge_top, molecule_analogs, top_analogs  # noqa: E402
 from casmi.data import INTERIM_DIR, PEAKS_INT, PEAKS_MZ, ROOT, load_train_meta  # noqa: E402
 from casmi.fingerprints import N_BITS  # noqa: E402
 from casmi.peaks import binned_matrix  # noqa: E402
@@ -48,11 +52,28 @@ def search(q_rows: np.ndarray, ref_rows: np.ndarray, mz, it, k: int):
     return best_idx, best_cos
 
 
+class EmbRows:
+    """Rows `pos` of an embedding memmap, read one slice at a time (dense_top's chunks)."""
+
+    def __init__(self, emb: np.ndarray, pos: np.ndarray):
+        self.emb, self.pos = emb, pos
+
+    def __len__(self) -> int:
+        return len(self.pos)
+
+    def __getitem__(self, sl: slice) -> np.ndarray:
+        return np.asarray(self.emb[self.pos[sl]])
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--k", type=int, default=20, help="analog spectra kept per query spectrum")
     ap.add_argument("--n-analogs", type=int, default=10, help="analog structures kept per molecule")
     ap.add_argument("--splits", nargs="+", default=["np_examples", "holdout_2000_s0"])
+    ap.add_argument("--sim", choices=("binned", "dreams"), default="binned")
+    ap.add_argument("--emb", type=Path, default=INTERIM_DIR / "dreams" / "train_pos_emb.npy",
+                    help="DreaMS embeddings; row i belongs to train row --emb-rows[i]")
+    ap.add_argument("--emb-rows", type=Path, default=INTERIM_DIR / "dreams" / "train_pos_rows.npy")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     meta = load_train_meta()
@@ -63,6 +84,11 @@ def main() -> None:
     train_fp = np.load(INTERIM_DIR / "train_fp.npy", mmap_mode="r")
     keys = meta[KEY].to_numpy()
     mode = meta["ionization_mode"].astype(str).to_numpy()
+    if args.sim == "dreams":
+        emb = np.load(args.emb, mmap_mode="r")
+        emb_pos = np.full(len(meta), -1, np.int64)
+        emb_pos[np.load(args.emb_rows)] = np.arange(len(emb))
+    prefix, out_name = ("ana", "analog") if args.sim == "binned" else ("dana", "danalog")
     for name in args.splits:
         split = Split.load(ROOT / "data" / "splits" / f"{name}.npz")
         q_rows = np.sort(split.query_rows)
@@ -75,7 +101,13 @@ def main() -> None:
             frames = []
             for m in np.unique(mode[q_rows]):
                 qr, rr = q_rows[mode[q_rows] == m], ref_rows[mode[ref_rows] == m]
-                idx, cos = search(qr, rr, mz, it, args.k)
+                if args.sim == "dreams":
+                    qr, rr = qr[emb_pos[qr] >= 0], rr[emb_pos[rr] >= 0]
+                    if len(qr) == 0 or len(rr) == 0:
+                        continue
+                    idx, cos = dense_top(emb[emb_pos[qr]], EmbRows(emb, emb_pos[rr]), args.k)
+                else:
+                    idx, cos = search(qr, rr, mz, it, args.k)
                 ref_key = keys[rr]
                 frames.append(molecule_analogs(keys[qr], idx, cos, ref_key, args.n_analogs))
             ana = pd.concat(frames).sort_values(["molecule_id", "cos"], ascending=[True, False])
@@ -102,10 +134,10 @@ def main() -> None:
                     abits = np.unpackbits(np.asarray(train_fp[fp_row[a["key"]].to_numpy()]), axis=1)[:, :N_BITS]
                     tmax, tw = analog_scores(cand_bits, abits, a["cos"].to_numpy())
                     best = float(a["cos"].max())
-                out.append(pd.DataFrame({"molecule_id": mol, "ik14": g["ik14"].to_numpy(), "ana_max": tmax,
-                                         "ana_w": tw, "ana_cos": np.float32(best)}))
+                out.append(pd.DataFrame({"molecule_id": mol, "ik14": g["ik14"].to_numpy(), f"{prefix}_max": tmax,
+                                         f"{prefix}_w": tw, f"{prefix}_cos": np.float32(best)}))
             res = pd.concat(out, ignore_index=True)
-            res.to_parquet(RESULTS / f"analog_{name}_{scenario}.parquet")
+            res.to_parquet(RESULTS / f"{out_name}_{name}_{scenario}.parquet")
             log.info("%s/%s: %d rows written (%.0fs)", name, scenario, len(res), time.time() - start)
 
 

@@ -1,7 +1,7 @@
 import numpy as np
 from scipy import sparse
 
-from casmi.analogs import analog_scores, molecule_analogs, top_analogs
+from casmi.analogs import analog_scores, dense_top, molecule_analogs, top_analogs
 
 
 def _rows(*vecs):
@@ -74,3 +74,21 @@ def test_candidate_features_match_analog_scores_and_skip_unknown_molecules():
     assert np.isclose(out["ana_max"][0], 1.0) and np.isclose(out["ana_max"][1], 0.0)
     assert np.isclose(out["ana_cos"][0], 0.8)
     assert out.iloc[2].isna().all()
+
+
+def test_dense_top_normalises_and_crosses_chunks():
+    q = np.array([[2, 0, 0], [0, 3, 0]], np.float16)
+    ref = np.array([[0, 1, 0], [1, 0.1, 0], [0, 0, 1], [5, 0, 0]], np.float16)
+    idx, cos = dense_top(q, ref, k=2, chunk=3, q_chunk=1)
+    assert idx[0, 0] == 3 and np.isclose(cos[0, 0], 1.0, atol=1e-3)
+    assert idx[0, 1] == 1
+    assert idx[1, 0] == 0
+    assert (np.diff(cos, axis=1) <= 1e-6).all()
+
+
+def test_dense_top_skips_non_finite_rows():
+    q = np.array([[1, 0], [np.nan, np.nan]], np.float32)
+    ref = np.array([[np.nan, np.nan], [1, 0]], np.float32)
+    idx, cos = dense_top(q, ref, k=2, chunk=10)
+    assert idx[0, 0] == 1 and idx[0, 1] == -1
+    assert (idx[1] == -1).all() and (cos[1] == 0).all()

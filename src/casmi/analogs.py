@@ -46,6 +46,32 @@ def top_analogs(q: sparse.csr_matrix, ref: sparse.csr_matrix, k: int, chunk: int
     return best_idx, best_cos
 
 
+def _unit(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """float32 L2-normalised rows (non-finite rows zeroed) and the mask of finite rows."""
+    x = np.asarray(x, dtype=np.float32)
+    ok = np.isfinite(x).all(1)
+    x = np.where(ok[:, None], x, 0.0)
+    return x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-12), ok
+
+
+def dense_top(q: np.ndarray, ref: np.ndarray, k: int, chunk: int = 200_000, q_chunk: int = 1_000):
+    """top_analogs for dense embeddings (cosine; rows need not be normalised). Non-finite rows,
+    e.g. DreaMS embeddings of spectra without peaks, never match. `ref` may be a memmap."""
+    qn, q_ok = _unit(q)
+    best_idx, best_cos = empty_top(len(qn), k)
+    for s in range(0, len(ref), chunk):
+        r, r_ok = _unit(ref[s:s + chunk])
+        kk = min(k, len(r))
+        for a in range(0, len(qn), q_chunk):
+            sims = qn[a:a + q_chunk] @ r.T
+            sims[:, ~r_ok] = -1.0
+            part = np.argpartition(-sims, kk - 1, axis=1)[:, :kk]
+            best_idx[a:a + q_chunk], best_cos[a:a + q_chunk] = merge_top(
+                best_idx[a:a + q_chunk], best_cos[a:a + q_chunk], part + s, np.take_along_axis(sims, part, 1), k)
+    best_idx[~q_ok], best_cos[~q_ok] = -1, 0.0
+    return best_idx, best_cos
+
+
 def molecule_analogs(mol: np.ndarray, idx: np.ndarray, cos: np.ndarray, ref_key: np.ndarray, n: int) -> pd.DataFrame:
     """Per molecule, its n best analog structures (molecule_id, key, cos = best over spectra)."""
     valid = idx >= 0
