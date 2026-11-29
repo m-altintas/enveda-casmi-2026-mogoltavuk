@@ -38,6 +38,7 @@ does not depend on it. The holdout contains no timsTOF molecule; np_examples doe
 
 | Time | Step | Result |
 |---|---|---|
+| 11-29 14:14 | **LB: submission 59093329 (kernel probe v18, tag `sub/2026-11-29-dreams-analogs`)** | **0.389** vs v17 0.390: flat. Not merged. Visible-test run 2.8 h (DreaMS stage ~5 min CPU); v17 attempt crashed at 142 s because the kernel mounted the previous code dataset version (push right after `datasets version`; wait for the new version before pushing) |
 | 11-29 07:50 | local kernel smoke + parity, np_examples S2 full pseudo-comp (CPU, remapped DreaMS dir) | 37 min, 250 molecules written; dana vs offline: NaN pattern identical, dana_cos max abs diff 2.5e-6, dana_w >1e-3 on 0.09% of rows (analog tie order). MRR 0.987 is in-sample (bag trains on np_examples), not a score |
 | 11-29 07:11 | deployment bag `ranker_mfpabo2sim3entdana_all_s0-4` (`--extra-train sim3000_s1_k0..k2 --danalogs`) | sim frames with dana: 644k / 651k / 675k rows |
 | 11-29 07:01 | dana features for sim3000_s1_k0..k2 (S1, S2) | ~23 min per scenario unpaused, peak RSS 11.6 GB |
