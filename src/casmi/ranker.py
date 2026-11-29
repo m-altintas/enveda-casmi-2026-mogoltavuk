@@ -11,7 +11,8 @@ import numpy as np
 import pandas as pd
 
 BASE = ("cos", "lsid", "lpmid", "pop", "tani", "emb")
-SPECTRAL_MODEL = ("tani", "emb", "tani2", "emb2")  # spectrum-model scores (2: an optional second model); absent when not run
+SPECTRAL_MODEL = ("tani", "emb", "tani2", "emb2", "dfp")  # spectrum-model scores (2: an optional second model; dfp: DreaMS
+# embedding -> fingerprint); absent when not run
 ANALOG = ("ana_max", "ana_w", "ana_cos")  # analog support (casmi.analogs); absent when not computed
 DANALOG = ("dana_max", "dana_w", "dana_cos")  # analog support by DreaMS embedding cosine; absent when not computed
 ENTROPY = ("ent_max", "ent_hyb", "ent_mean", "eana_max", "eana_w3", "eana_w6", "eana_best")  # casmi.entropy_features
@@ -24,6 +25,7 @@ FEATURES = (
     "tani2", "emb2", "tani2_gap", "emb2_gap", "tani2_rank", "emb2_rank",
     *ENTROPY, "ent_max_gap", "ent_hyb_gap", "ent_max_rank", "eana_w3_gap", "eana_w3_rank",
     *DANALOG, "dana_max_gap", "dana_w_gap", "dana_w_rank",
+    "dfp", "dfp_gap", "dfp_rank",
 )
 
 
@@ -45,7 +47,7 @@ def add_features(t: pd.DataFrame) -> pd.DataFrame:
             t[col] = np.nan
     t["has_lib"] = t["cos"].notna().astype(np.float32)
     g = t.groupby("molecule_id", sort=False)
-    for col in ("cos", "pop", "tani", "emb", "ana_max", "ana_w", "tani2", "emb2", "ent_max", "ent_hyb", "eana_w3", "dana_max", "dana_w"):
+    for col in ("cos", "pop", "tani", "emb", "ana_max", "ana_w", "tani2", "emb2", "ent_max", "ent_hyb", "eana_w3", "dana_max", "dana_w", "dfp"):
         filled = t[col].fillna(-1.0)
         t[f"{col}_gap"] = filled - filled.groupby(t["molecule_id"]).transform("max")
         t[f"{col}_rank"] = filled.groupby(t["molecule_id"]).rank(ascending=False, method="average")
