@@ -262,6 +262,53 @@ def analog_features(t: pd.DataFrame, packed: np.ndarray, structures: pd.DataFram
     return candidate_features(t["molecule_id"].to_numpy(), packed, ana, fps, N_BITS)
 
 
+class _EmbRows:
+    """Rows `pos` of the embedding memmap, read one dense_top chunk at a time."""
+
+    def __init__(self, emb: np.ndarray, pos: np.ndarray):
+        self.emb, self.pos = emb, pos
+
+    def __len__(self) -> int:
+        return len(self.pos)
+
+    def __getitem__(self, sl: slice) -> np.ndarray:
+        return np.asarray(self.emb[self.pos[sl]])
+
+
+def dreams_analog_features(t: pd.DataFrame, packed: np.ndarray, structures: pd.DataFrame, test: pd.DataFrame,
+                           q_mz: np.ndarray, q_int: np.ndarray) -> pd.DataFrame:
+    """Analog support by DreaMS embedding cosine (dana_*), positive mode only. Same settings as
+    scripts/build_analog_features.py --sim dreams; train embeddings come from the DreaMS dataset."""
+    import torch
+
+    from casmi.analogs import candidate_features, dense_top, molecule_analogs
+    from casmi.dreams import embed, load_model
+    from casmi.fingerprints import N_BITS, morgan_packed
+
+    start = time.time()
+    ddir = _find_dir("CASMI_DREAMS_DIR", "train_pos_emb.npy")
+    emb = np.load(ddir / "train_pos_emb.npy", mmap_mode="r")
+    rows = np.load(ddir / "train_pos_rows.npy")
+    ref = train_peaks(structures)[0]
+    ref = ref[ref["ionization_mode"].astype(str).to_numpy() == "positive"]
+    pos = np.minimum(np.searchsorted(rows, ref.index.to_numpy()), len(rows) - 1)
+    has = rows[pos] == ref.index.to_numpy()
+    ref, pos = ref[has], pos[has]
+    qs = np.flatnonzero(test["ionization_mode"].astype(str).to_numpy() == "positive")
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    q_emb = embed(load_model(ddir / "dreams_embedding.pt", dev), q_mz[qs], q_int[qs],
+                  test["precursor_mz"].to_numpy(np.float64)[qs], dev, batch=64)
+    log.info("dreams: %d query spectra embedded, %d references (%.0fs)", len(qs), len(ref), time.time() - start)
+    idx, cos = dense_top(q_emb, _EmbRows(emb, pos), ANALOG_K)
+    ana = molecule_analogs(test["molecule_id"].to_numpy()[qs], idx, cos, ref["ik14c"].to_numpy(), ANALOG_N)
+    smiles = ref[ref["ik14c"].isin(set(ana["key"]))].groupby("ik14c")["normalized_smiles"].min()
+    fps = dict(zip(smiles.index, morgan_packed(smiles.tolist())))
+    log.info("dreams analogs: %d molecules, median best cos %.3f (%.0fs)", ana["molecule_id"].nunique(),
+             ana.groupby("molecule_id")["cos"].max().median() if len(ana) else float("nan"), time.time() - start)
+    feats = candidate_features(t["molecule_id"].to_numpy(), packed, ana, fps, N_BITS)
+    return feats.rename(columns={"ana_max": "dana_max", "ana_w": "dana_w", "ana_cos": "dana_cos"})
+
+
 def library_scores(structures: pd.DataFrame, queries: pd.DataFrame):
     """Library cosine table, plus the query peaks (q_mz, q_int) for later stages."""
     train = pd.read_parquet(COMP / "train.parquet", columns=["normalized_smiles", "ionization_mode"])
@@ -366,9 +413,10 @@ def main() -> None:
     use_fp = (CODE / FP_FILE).exists()
     use_analogs = any(f.startswith("ana_") for f in booster.feature_name())
     use_entropy = any(f.startswith(("ent_", "eana_")) for f in booster.feature_name())
+    use_danalogs = any(f.startswith("dana_") for f in booster.feature_name())
     if use_entropy:
         ensure_ms_entropy()  # fail now, not hours later inside the entropy stage
-    if use_fp or use_analogs or use_entropy:
+    if use_fp or use_analogs or use_entropy or use_danalogs:
         ensure_rdkit()
         from casmi.fingerprints import morgan_packed
 
@@ -377,6 +425,8 @@ def main() -> None:
             t = t.assign(**spectral_scores(t, packed, test, q_mz, q_int))
         if use_analogs:
             t = t.assign(**analog_features(t, packed, structures, test, q_mz, q_int))
+        if use_danalogs:
+            t = t.assign(**dreams_analog_features(t, packed, structures, test, q_mz, q_int))
         if use_entropy:
             feats = entropy_features(t, packed, structures, test, q_mz, q_int, masses, raw_key)
             t = t.assign(**{c: feats[c].to_numpy() for c in feats.columns})
@@ -385,7 +435,7 @@ def main() -> None:
         cols, zlog = fpnet_scores(t, COMP / "test.parquet")
         t = t.assign(**cols)
     t = add_features(t)
-    for col in ("tani", "emb", "ana_max", "tani2", "ent_max", "eana_w3"):
+    for col in ("tani", "emb", "ana_max", "tani2", "ent_max", "eana_w3", "dana_max"):
         if col in booster.feature_name() and t[col].isna().all():
             raise RuntimeError(f"{RANKER_FILE} expects {col} scores but fpmodel.pt does not provide them")
     if os.environ.get("CASMI_DUMP"):  # local debugging: the full feature table
