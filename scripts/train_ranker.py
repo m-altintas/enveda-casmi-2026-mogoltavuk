@@ -36,9 +36,9 @@ PARAMS = dict(
 )
 
 
-def frame_path(model: str | None, name: str, entropy: bool = False):
+def frame_path(model: str | None, name: str, entropy: bool = False, danalogs: bool = False):
     """Precomputed simulation training rows (build_sim_frames.py)."""
-    return RESULTS / f"trainframe_{model}{'_ent' if entropy else ''}_{name}.parquet"
+    return RESULTS / f"trainframe_{model}{'_ent' if entropy else ''}{'_dana' if danalogs else ''}_{name}.parquet"
 
 
 def load(name: str, scenario: str, model: str | None, analogs: bool = False, entropy: bool = False,
@@ -140,7 +140,7 @@ def main() -> None:
         log.info("train %s -> test %s: %s", train, test, {k: v for k, v in res.items() if k != "importance"})
     # Deployment model: both splits, same settings (no score: nothing is left out).
     tr = pd.concat([training_frame(tables, n, target, mw).assign(group=lambda d, n=n: n + "/" + d["group"]) for n in NAMES]
-                   + [pd.read_parquet(frame_path(args.model, n, args.entropy)).assign(group=lambda d, n=n: n + "/" + d["group"])
+                   + [pd.read_parquet(frame_path(args.model, n, args.entropy, args.danalogs)).assign(group=lambda d, n=n: n + "/" + d["group"])
                       for n in args.extra_train])
     tr = tr.sort_values("group", kind="stable")
     ds = lgb.Dataset(tr[feats], label=tr["hit"].astype(int), weight=tr["weight"],
