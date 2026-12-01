@@ -11,9 +11,9 @@ import pandas as _opd
 _o_t0 = _ot.time()
 _O = dict(w=OURS_W, lock1=OURS_LOCK1, status='not run')
 try:
-    # Our code and models ship as ONE tar (dataset maltintas/casmi-mogoltavuk-overlay): loose files such as
+    # Our code and models ship as ONE tar named .pak (Kaggle unpacks .tar uploads) (dataset maltintas/casmi-mogoltavuk-overlay): loose files such as
     # pool_meta.parquet or fp_bits.npy would win the frozen core's shortest-path lookups. Unpacked outside /kaggle.
-    _o_tar = sorted(_OP('/kaggle/input').rglob('ours_overlay.tar'), key=lambda p: len(str(p)))
+    _o_tar = sorted(_OP('/kaggle/input').rglob('ours_overlay.pak'), key=lambda p: len(str(p)))
     _o_code = []
     if _o_tar:
         import tarfile as _otf
