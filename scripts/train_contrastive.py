@@ -86,6 +86,8 @@ def main() -> None:
                    help="structure fingerprint: 2048-bit Morgan or the casmi.multifp target (train_mfp.npy)")
     p.add_argument("--exclude-splits", nargs="*", default=[],
                    help="more split names (data/splits) whose structures are kept out of training")
+    p.add_argument("--all-structures", action="store_true",
+                   help="train on the CV split structures too (deployment refit; validation numbers are then in-sample)")
     p.add_argument("--save-every", action="store_true", help="also keep models/<name>_e<epoch>.pt for each epoch")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -94,7 +96,7 @@ def main() -> None:
     gen = torch.Generator().manual_seed(args.seed)
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    meta, rows, fp_row = load_rows(tuple(args.exclude_splits))
+    meta, rows, fp_row = load_rows(tuple(args.exclude_splits), include_cv=args.all_structures)
     keys = meta[KEY].to_numpy()[rows]
     uniq = np.unique(keys)
     val_keys = set(rng.choice(uniq, size=len(uniq) // 50, replace=False))
