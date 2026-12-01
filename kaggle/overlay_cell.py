@@ -11,7 +11,16 @@ import pandas as _opd
 _o_t0 = _ot.time()
 _O = dict(w=OURS_W, lock1=OURS_LOCK1, status='not run')
 try:
-    _o_code = sorted({p.parent for p in _OP('/kaggle/input').rglob('structures.parquet') if (p.parent / 'src' / 'casmi' / 'overlay.py').exists() or (p.parent / 'fpdual_mfp_e4.pt').exists()}, key=lambda p: len(str(p)))
+    # Our code and models ship as ONE tar (dataset maltintas/casmi-mogoltavuk-overlay): loose files such as
+    # pool_meta.parquet or fp_bits.npy would win the frozen core's shortest-path lookups. Unpacked outside /kaggle.
+    _o_tar = sorted(_OP('/kaggle/input').rglob('ours_overlay.tar'), key=lambda p: len(str(p)))
+    _o_code = []
+    if _o_tar:
+        import tarfile as _otf
+        _o_code = [_OP('/tmp/ours_overlay_code')]
+        if not (_o_code[0] / 'fpdual_mfp_e4.pt').exists():
+            with _otf.open(_o_tar[0]) as _t:
+                _t.extractall(_o_code[0], filter='data')
     _o_test = sorted([p for p in _OP('/kaggle/input').rglob('test.parquet')], key=lambda p: len(str(p)))
     _o_sub = _OP('/kaggle/working/submission.csv')
     if not (_o_code and _o_test and _o_sub.exists()):

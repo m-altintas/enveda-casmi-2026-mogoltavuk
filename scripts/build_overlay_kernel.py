@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CODE_DATASET = "maltintas/casmi-mogoltavuk-code"
+CODE_DATASET = "maltintas/casmi-mogoltavuk-overlay"  # one tar: loose files would win the core's glob lookups
 
 
 def main() -> None:
