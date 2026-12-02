@@ -4,7 +4,7 @@ Spectra: train.parquet rows from `--libs` (default enveda-180, the timsTOF libra
 `--n-structures` sampled structures. Every structure of every split in data/splits (np_examples, holdout,
 sim, lib) is excluded, so the fine-tuned model can be judged on those splits. Peaks: the top-64 cache
 (data/interim), as the engines see them. Instrument timsTOF -> QTOF (ICEBERG's instrument vocabulary).
-Writes <out>/labels.tsv, <out>/spec_files.hdf5 and <out>/split.tsv (structure-grouped train/val/test).
+Writes <out>/labels.tsv, <out>/spec_files.hdf5 and <out>/splits/split.tsv (spec, Fold_0; structure-grouped train/val/test).
 
     python scripts/build_iceberg_dataset.py data/iceberg_ft/e180_30k --n-structures 30000
 """
@@ -93,8 +93,9 @@ def main() -> None:
     lab.to_csv(a.out / "labels.tsv", sep="\t", index=False)
     keys = lab["inchikey"].unique()
     fold = dict(zip(keys, rng.choice(["train", "val", "test"], size=len(keys), p=[0.9, 0.05, 0.05])))
-    lab.assign(Fold=lab["inchikey"].map(fold))[["spec", "Fold"]].rename(columns={"spec": "name"}).to_csv(
-        a.out / "split.tsv", sep="\t", index=False)
+    (a.out / "splits").mkdir(exist_ok=True)
+    lab.assign(Fold_0=lab["inchikey"].map(fold))[["spec", "Fold_0"]].to_csv(
+        a.out / "splits" / "split.tsv", sep="\t", index=False)
     log.info("wrote %d spectra, %d structures, adducts %s", len(lab), len(keys),
              lab["ionization"].value_counts().to_dict())
 
