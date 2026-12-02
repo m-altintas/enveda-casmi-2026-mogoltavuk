@@ -56,8 +56,13 @@ def main() -> None:
         start = time.time()
         recs = {s: [r for r in pickle.load(open(RESULTS / f"e2ch_{name}_{s}.pkl", "rb")) if len(r["cand_key"])]
                 for s in ("S1", "S2")}
-        zf = np.load(RESULTS / f"fpnetz_{args.fpnet}_{name}.npz")
-        zmap = dict(zip(zf["keys"], zf["z"]))
+        zpath = RESULTS / f"fpnetz_{args.fpnet}_{name}.npz"
+        if zpath.exists():
+            zf = np.load(zpath)
+            zmap = dict(zip(zf["keys"], zf["z"]))
+        else:  # Xours never uses FPNet; Xpv gets zlog None
+            log.warning("%s missing: Xpv without FPNet logits", zpath.name)
+            zmap = {}
         fmap = fragments({k for rs in recs.values() for r in rs for k in r["cand_key"]}, P, args.workers)
         out = {k: [] for k in ("Xpv", "Xours", "Y", "S", "mol", "key")}
         for s_flag, (scen, rs) in enumerate(recs.items()):
