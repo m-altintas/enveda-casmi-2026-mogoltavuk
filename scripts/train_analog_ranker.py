@@ -64,8 +64,9 @@ def main():
     ap.add_argument("fp")
     ap.add_argument("out")
     a = ap.parse_args()
-    df = prep(add_fp(pd.read_parquet(a.rows), a.fp))
-    df = df[df.groupby("qid").label.transform("max") > 0].reset_index(drop=True)
+    df = pd.read_parquet(a.rows)
+    df = df[df.groupby("qid").label.transform("max") > 0]
+    df = prep(add_fp(df, a.fp))
     src = df.groupby("qid").qid.first().str.split(":").str[0]
     print(f"{len(df):,} rows, {df.qid.nunique()} answered groups", flush=True)
 
