@@ -39,16 +39,18 @@ if [ ! -f "$DATA/subformulae/no_subform.hdf5" ]; then
     --use-all --output-dir-name no_subform.hdf5 --collision-source labels --num-workers "$WORKERS"
 fi
 
-step gen fine-tune
-ICEBERG_INIT_CKPT=$MODELS/gen/best.ckpt python ../../scripts/iceberg_finetune.py src/ms_pred/iceberg/train_gen.py \
-  --gpu $DEBUG --seed 1 --num-workers "$WORKERS" --batch-size "$BATCH" --max-epochs "$EPOCHS_GEN" \
-  --dataset-name "$DS" --split-name split.tsv --dataset-labels labels.tsv --magma-folder magma_outputs \
-  --learning-rate "$LR_GEN" --lr-decay-rate 0.7214 --dropout 0.2 --mpnn-type GGNN --pe-embed-k 14 --pool-op avg \
-  --set-layers 0 --hidden-size 512 --weight-decay 0.0 --layers 6 --root-encode gnn --encode-forms --embed-adduct \
-  --embed-collision --embed-elem-group --embed-instrument --add-hs "${COND[@]}" --save-dir "$OUT"
 GEN=$OUT/ckpt/gen/best.ckpt
+if [ ! -f "$GEN" ]; then
+step gen fine-tune
+  ICEBERG_INIT_CKPT=$MODELS/gen/best.ckpt python ../../scripts/iceberg_finetune.py src/ms_pred/iceberg/train_gen.py \
+    --gpu $DEBUG --seed 1 --num-workers "$WORKERS" --batch-size "$BATCH" --max-epochs "$EPOCHS_GEN" \
+    --dataset-name "$DS" --split-name split.tsv --dataset-labels labels.tsv --magma-folder magma_outputs \
+    --learning-rate "$LR_GEN" --lr-decay-rate 0.7214 --dropout 0.2 --mpnn-type GGNN --pe-embed-k 14 --pool-op avg \
+    --set-layers 0 --hidden-size 512 --weight-decay 0.0 --layers 6 --root-encode gnn --encode-forms --embed-adduct \
+    --embed-collision --embed-elem-group --embed-instrument --add-hs "${COND[@]}" --save-dir "$OUT"
+fi
 
-for nd in 0 10; do
+for nd in 0 "${NUM_DECOYS:-10}"; do
   step "gen predict, decoys $nd"
   # never --debug here: predict_gen then keeps 10 entries and val/test get no trees
   python src/ms_pred/iceberg/predict_gen.py --gpu --dataset-name "$DS" --dataset-labels labels.tsv \
@@ -64,7 +66,7 @@ python data_scripts/dag/add_dag_intens.py --pred-dag-path "$OUT/preds_train_100/
 
 step contrastive intensity fine-tune
 python src/ms_pred/iceberg/train_contr_inten.py --gpu $DEBUG --seed 1 --num-workers "$WORKERS" --batch-size "$BATCH" \
-  --num-decoys 3 --num-decoy-h5s 10 --max-epochs "$EPOCHS_INT" --dataset-name "$DS" --split-name split.tsv \
+  --num-decoys 3 --num-decoy-h5s "${NUM_DECOYS:-10}" --max-epochs "$EPOCHS_INT" --dataset-name "$DS" --split-name split.tsv \
   --dataset-labels labels.tsv --magma-dag-folder "$OUT/preds_train_100_inten.hdf5" \
   --decoy-path "$OUT/preds_train_100/decoy_tree_preds/decoy_tree_preds.hdf5" \
   --train-checkpoint "$MODELS/inten_contr/best.ckpt" --learning-rate "$LR_INT" --lr-decay-rate 0.825 --contr-weight 1 \
