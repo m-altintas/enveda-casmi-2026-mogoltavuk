@@ -1,7 +1,8 @@
 """Kaggle dataset for the novelty gate cell (kaggle/novelty_cell.py): one archive `novelty.pak`.
 
 Holds the code as package casmi_mt (the stack ships its own `casmi`): __init__.py, novelty.py, engine2/, structures.parquet (train SMILES -> metric key)
-and results/novelty_train.parquet (the gate's out-of-fold training table from scripts/eval_novelty_gate.py).
+results/novelty_train.parquet (the gate's out-of-fold training table from scripts/eval_novelty_gate.py) and the
+stage-1 rows as e2rows.npz.
 A .pak, not a .tar: Kaggle unpacks uploaded .tar files, and loose files can win the stack's shortest-path globs.
 
     python scripts/build_novelty_dataset.py build/kaggle_novelty
@@ -21,6 +22,8 @@ FILES = {
        if p.suffix == ".py" or p.name == "NOTICE"},
     "structures.parquet": ROOT / "build/kaggle_dataset_e2/structures.parquet",
     "novelty_train.parquet": ROOT / "results/novelty_train.parquet",
+    # stage-1 rows under a name no stack glob matches (sim_rank_rows_*.npz would replace the core's Engine 2 rows)
+    "e2rows.npz": ROOT / "build/kaggle_e2rows_all/sim_rank_rows_nofp.npz",
 }
 SLUG = "casmi-mogoltavuk-novelty"
 

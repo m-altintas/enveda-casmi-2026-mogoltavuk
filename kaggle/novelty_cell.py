@@ -1,7 +1,7 @@
 # ===== NOVELTY GATE (own work, casmi.novelty): p(answer not among Engine 2's candidates) per test molecule =====
 # Appended after the final submission cell. Code ships as one archive (.pak: Kaggle unpacks uploaded .tar files and
 # loose files can win the stack's shortest-path globs); the pool comes from the v4g assets (casmi26-v2-pool, same
-# bytes as our abo-v2-pool) and the stage-1 rows from maltintas/casmi-mogoltavuk-e2rows-all. Writes
+# bytes as our abo-v2-pool); the stage-1 rows travel inside the archive (e2rows.npz). Writes
 # /kaggle/working/novelty.json. PROBE_Q > 0 blanks the lists of the PROBE_Q share of molecules with the highest
 # p_absent (an LB probe of what those molecules contribute now); 0 leaves submission.csv untouched.
 import glob as _ng, json as _nj, sys as _ns, tarfile as _nt, time as _ntime, types as _ntypes
@@ -35,7 +35,7 @@ def _novelty_main():
     out = _NP('/kaggle/working/novelty.json')
     feats = novelty.run(comp / 'test.parquet', comp / 'train.parquet', row_keys,
                         _novelty_find('casmi26-v2-pool/pool_meta.parquet').parent,
-                        _novelty_find('casmi-mogoltavuk-e2rows-all/sim_rank_rows_nofp.npz'),
+                        work / 'e2rows.npz',
                         work / 'novelty_train.parquet', out, workers=4)
     print('[novelty]', len(feats), 'molecules, p_absent quantiles',
           feats['p_absent'].quantile([0.1, 0.5, 0.9]).round(3).to_dict(), f'{_ntime.time() - t0:.0f}s')
