@@ -40,13 +40,15 @@ def soft_tanimoto(p: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
     return inter / (p.sum(1) + y.sum(1) - inter).clamp(min=1e-6)
 
 
-def load_rows(extra_splits: tuple[str, ...] = ()):
-    """Train rows outside the CV splits and `extra_splits` (e.g. the item 3 simulation shards)."""
+def load_rows(extra_splits: tuple[str, ...] = (), include_cv: bool = False):
+    """Train rows outside the CV splits and `extra_splits` (e.g. the item 3 simulation shards).
+
+    include_cv keeps the CV split structures (deployment refit; its CV metrics are then not held out)."""
     meta = load_train_meta()
     fp_keys = pd.read_parquet(INTERIM_DIR / "train_fp_keys.parquet")
     fp_row = pd.Series(np.arange(len(fp_keys)), index=fp_keys["ik14c"])
     excluded = set()
-    for name in ("np_examples", "holdout_2000_s0", *extra_splits):
+    for name in (() if include_cv else ("np_examples", "holdout_2000_s0")) + tuple(extra_splits):
         excluded |= Split.load(SPLITS / f"{name}.npz").query_keys
     keep = meta[KEY].notna() & ~meta[KEY].isin(excluded)
     rows = np.flatnonzero(keep.to_numpy())

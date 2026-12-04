@@ -86,6 +86,8 @@ def main() -> None:
                    help="structure fingerprint: 2048-bit Morgan or the casmi.multifp target (train_mfp.npy)")
     p.add_argument("--exclude-splits", nargs="*", default=[],
                    help="more split names (data/splits) whose structures are kept out of training")
+    p.add_argument("--all-structures", action="store_true",
+                   help="train on the CV split structures too (deployment refit; validation numbers are then in-sample)")
     p.add_argument("--save-every", action="store_true", help="also keep models/<name>_e<epoch>.pt for each epoch")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -94,7 +96,7 @@ def main() -> None:
     gen = torch.Generator().manual_seed(args.seed)
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    meta, rows, fp_row = load_rows(tuple(args.exclude_splits))
+    meta, rows, fp_row = load_rows(tuple(args.exclude_splits), include_cv=args.all_structures)
     keys = meta[KEY].to_numpy()[rows]
     uniq = np.unique(keys)
     val_keys = set(rng.choice(uniq, size=len(uniq) // 50, replace=False))
@@ -139,11 +141,10 @@ def main() -> None:
                    if args.arch == "transformer" else dict(hidden=args.hidden, dim=args.dim, n_bits=n_bits))
     spec_sets = [load_candidate_set(n, ROOT / "results", ROOT / "data" / "splits", within_formula=wf, fp_kind=args.fp_kind)
                  for wf in (False, True) for n in ("np_examples", "holdout_2000_s0")]
-    if args.bank_decoys and args.fp_kind != "morgan":
-        raise SystemExit("the isomer bank holds Morgan bits; rebuild it for --fp-kind mfp first")
     if args.bank_decoys:
-        bank = torch.from_numpy(np.load(INTERIM_DIR / "isomer_bank.npy", mmap_mode="r")[:, :args.bank_decoys].copy())
-        bank_valid = torch.from_numpy(np.load(INTERIM_DIR / "isomer_bank_valid.npy")[:, :args.bank_decoys].copy())
+        stem = {"morgan": "isomer_bank", "mfp": "isomer_bank_mfp"}[args.fp_kind]  # scripts/build_isomer_bank.py --fp-kind
+        bank = torch.from_numpy(np.load(INTERIM_DIR / f"{stem}.npy", mmap_mode="r")[:, :args.bank_decoys].copy())
+        bank_valid = torch.from_numpy(np.load(INTERIM_DIR / f"{stem}_valid.npy")[:, :args.bank_decoys].copy())
         log.info("isomer bank %s, %.1f%% slots valid", tuple(bank.shape), 100 * bank_valid.float().mean().item())
     model = (PeakTransformer if args.arch == "transformer" else DualHeadMLP)(**arch_kwargs).to(dev)
     log.info("%s: %.1fM parameters", args.arch, sum(q.numel() for q in model.parameters()) / 1e6)

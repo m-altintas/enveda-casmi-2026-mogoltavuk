@@ -90,6 +90,9 @@ def main() -> None:
     ap.add_argument("--max-nodes", type=int, default=100)
     ap.add_argument("--model", choices=("iceberg", "glacier"), default="iceberg")
     ap.add_argument("--limit", type=int, default=0, help="score only the first N molecules (timing)")
+    ap.add_argument("--gen-ckpt", type=Path, default=WEIGHTS / "gen" / "best.ckpt")
+    ap.add_argument("--inten-ckpt", type=Path, default=WEIGHTS / "inten_contr" / "best.ckpt")
+    ap.add_argument("--tag", default="", help="suffix for the output name (e.g. a fine-tuned weight set)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -97,7 +100,7 @@ def main() -> None:
         model = load_glacier(GLACIER_CKPT).to(device)
         adducts, instruments = set(model.supported_adducts), set(model.supported_instruments)
     else:
-        model = JointModel.from_checkpoints(str(WEIGHTS / "gen" / "best.ckpt"), str(WEIGHTS / "inten_contr" / "best.ckpt"))
+        model = JointModel.from_checkpoints(str(args.gen_ckpt), str(args.inten_ckpt))
         model = model.to(device)
         adducts = set(model.gen_model_obj.supported_adducts) & set(model.inten_model_obj.supported_adducts)
         instruments = set(model.gen_model_obj.supported_instruments) & set(model.inten_model_obj.supported_instruments)
@@ -106,7 +109,7 @@ def main() -> None:
     mols = sorted(set(jobs["molecule_id"]) & set(queries["molecule_id"]))
     if args.limit:
         mols = mols[: args.limit]
-    out_path = RESULTS / f"{args.model}_{Path(args.jobs).stem.removeprefix('iceberg_jobs')}.parquet"
+    out_path = RESULTS / f"{args.model}{args.tag}_{Path(args.jobs).stem.removeprefix('iceberg_jobs')}.parquet"
     ckpt = out_path.with_suffix(".partial.parquet")
     done = pd.read_parquet(ckpt) if ckpt.exists() and not args.limit else pd.DataFrame()
     finished = set(done["molecule_id"]) if len(done) else set()
