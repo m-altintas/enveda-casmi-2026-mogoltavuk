@@ -121,9 +121,15 @@ def main() -> None:
     ap.add_argument("--tag", default="")
     ap.add_argument("--feature", default="ice_cos_sqrt")
     ap.add_argument("--weights", type=float, nargs="+", default=[0.5, 1.0])
+    ap.add_argument("--b-only", action="store_true", help="half B only: lib6 -> np_examples (A not scored yet)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     cl = load(a.tag, a.feature)
+    if a.b_only:
+        npx = cl[cl["split"] == "np_examples"].copy()
+        npx["s2"] = fit(cl[cl["split"].str.startswith("lib_")]).predict(features(npx))
+        report(npx, "lib6->np", a.weights)
+        return
     half_a = cl["split"].str.startswith(("holdout", "sim"))
     is_np = cl["split"] == "np_examples"
     A, B = cl[half_a].copy(), cl[~half_a].copy()
