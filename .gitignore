@@ -12,3 +12,4 @@ results/*.parquet
 results/*.npy
 results/*.pkl
 results/*.npz
+.claude/
