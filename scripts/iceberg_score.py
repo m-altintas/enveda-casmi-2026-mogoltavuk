@@ -54,6 +54,8 @@ def conditions(queries: pd.DataFrame, adducts: set[str], instruments: set[str]) 
 def load_glacier(path: Path) -> GlacierModel:
     """GLACIER from a plain state-dict checkpoint, without unpickling arbitrary objects."""
     ckpt = torch.load(path, map_location="cpu", weights_only=True)
+    if "training_metadata" not in ckpt:  # bare fine-tuned state dict: same model, MSG declaration
+        ckpt["training_metadata"] = torch.load(GLACIER_CKPT, map_location="cpu", weights_only=True)["training_metadata"]
     model = GlacierModel(**ckpt["hyper_parameters"])
     model.load_state_dict(ckpt["state_dict"])
     model.on_load_checkpoint(ckpt)
@@ -92,12 +94,13 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0, help="score only the first N molecules (timing)")
     ap.add_argument("--gen-ckpt", type=Path, default=WEIGHTS / "gen" / "best.ckpt")
     ap.add_argument("--inten-ckpt", type=Path, default=WEIGHTS / "inten_contr" / "best.ckpt")
+    ap.add_argument("--glacier-ckpt", type=Path, default=GLACIER_CKPT)
     ap.add_argument("--tag", default="", help="suffix for the output name (e.g. a fine-tuned weight set)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if args.model == "glacier":
-        model = load_glacier(GLACIER_CKPT).to(device)
+        model = load_glacier(args.glacier_ckpt).to(device)
         adducts, instruments = set(model.supported_adducts), set(model.supported_instruments)
     else:
         model = JointModel.from_checkpoints(str(args.gen_ckpt), str(args.inten_ckpt))

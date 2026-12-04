@@ -47,12 +47,20 @@ def main() -> None:
     ap.add_argument("--split", default="np_examples")
     ap.add_argument("--tags", nargs="+", default=[""], help="scorer tags, '' = MassSpecGym weights")
     ap.add_argument("--feature", default="ice_cos_sqrt")
+    ap.add_argument("--model", default="iceberg", choices=("iceberg", "glacier"))
+    ap.add_argument("--keep", default="", help="parquet with molecule_id (+ fold): evaluate only these molecules")
+    ap.add_argument("--fold", type=int, default=None, help="with --keep: only molecules of this fold")
     ap.add_argument("--weights", type=float, nargs="+", default=[0.25, 0.5, 1.0, 2.0, 1e6])
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     base = pd.read_parquet(RESULTS / f"isoclusters_{a.split}.parquet")
+    if a.keep:
+        keep = pd.read_parquet(RESULTS / a.keep)
+        if a.fold is not None:
+            keep = keep[keep["fold"] == a.fold]
+        base = base[base["molecule_id"].isin(keep["molecule_id"])]
     for tag in a.tags:
-        ice = pd.read_parquet(RESULTS / f"iceberg{tag}__iso_{a.split}.parquet")[["molecule_id", "sid", a.feature]]
+        ice = pd.read_parquet(RESULTS / f"{a.model}{tag}__iso_{a.split}.parquet")[["molecule_id", "sid", a.feature]]
         cl = base.merge(ice, on=["molecule_id", "sid"], how="left")
         scored = cl.groupby(["scenario", "molecule_id"])[a.feature].transform(lambda s: s.notna().mean() > 0.5)
         cl = cl[scored].copy()
