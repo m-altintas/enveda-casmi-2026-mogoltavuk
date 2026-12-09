@@ -1,0 +1,31 @@
+2026-12-09 15:11:19,509 GLPN env: rdkit 2025.03.6 from /mnt/shared/Projects/enveda-casmi-2026-mogoltavuk/build/fmk_work/site/rdkit/__init__.py
+/home/maltintas/miniconda3/envs/casmi-2026/lib/python3.12/site-packages/torch/nn/modules/transformer.py:533: UserWarning: The PyTorch API of nested tensors is in prototype stage and will change in the near future. We recommend specifying layout=torch.jagged when constructing a nested tensor, as this layout receives active development, has better operator coverage, and works with torch.compile. (Triggered internally at /__w/pytorch/pytorch/aten/src/ATen/NestedTensorImpl.cpp:177.)
+  output = torch._nested_tensor_from_mask(
+2026-12-09 15:11:33,843   predicted 800/7757 (7s)
+2026-12-09 15:11:40,691   predicted 1600/7757 (13s)
+2026-12-09 15:11:48,641   predicted 2400/7757 (21s)
+2026-12-09 15:11:57,585   predicted 3200/7757 (30s)
+2026-12-09 15:12:06,699   predicted 4000/7757 (39s)
+2026-12-09 15:12:17,237   predicted 4800/7757 (50s)
+2026-12-09 15:12:27,633   predicted 5600/7757 (60s)
+2026-12-09 15:12:38,714   predicted 6400/7757 (71s)
+2026-12-09 15:12:50,496   predicted 7200/7757 (83s)
+2026-12-09 15:13:00,228   predicted 7603/7757 (93s)
+2026-12-09 15:13:09,924   predicted 7754/7757 (103s)
+2026-12-09 15:13:10,228 fold0: 499 spectra, 7757 jobs, 7757 predicted in 103s
+2026-12-09 15:13:17,349   predicted 800/9207 (7s)
+2026-12-09 15:13:24,455   predicted 1600/9207 (14s)
+2026-12-09 15:13:31,664   predicted 2400/9207 (21s)
+2026-12-09 15:13:40,063   predicted 3200/9207 (29s)
+2026-12-09 15:13:48,458   predicted 4000/9207 (38s)
+2026-12-09 15:13:56,706   predicted 4800/9207 (46s)
+2026-12-09 15:14:05,453   predicted 5600/9207 (55s)
+2026-12-09 15:14:15,516   predicted 6400/9207 (65s)
+2026-12-09 15:14:24,764   predicted 7200/9207 (74s)
+2026-12-09 15:14:39,837   predicted 8000/9207 (89s)
+2026-12-09 15:15:01,574   predicted 9109/9207 (111s)
+2026-12-09 15:15:04,844 fold1: 567 spectra, 9207 jobs, 9207 predicted in 114s
+
+real	3m52.330s
+user	6m30.570s
+sys	0m4.729s

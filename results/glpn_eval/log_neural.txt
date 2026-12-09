@@ -1,0 +1,17 @@
+2026-12-09 15:05:20,071 graph/fragment caches for 4130 smiles in 12s
+2026-12-09 15:06:59,258 full v10: 207 lists in 99s
+2026-12-09 15:07:59,491 full v9: 207 lists in 60s
+2026-12-09 15:08:43,208 full cp: 207 lists in 44s
+2026-12-09 15:08:56,979 full v11: 207 lists in 14s
+2026-12-09 15:09:26,345 neg v10: 115 lists in 29s
+2026-12-09 15:09:43,653 neg v9: 115 lists in 17s
+2026-12-09 15:09:56,541 neg cp: 115 lists in 13s
+2026-12-09 15:10:01,023 neg v11: 115 lists in 4s
+2026-12-09 15:10:36,438 nomh v10: 88 lists in 35s
+2026-12-09 15:10:58,050 nomh v9: 88 lists in 22s
+2026-12-09 15:11:10,012 nomh cp: 88 lists in 12s
+2026-12-09 15:11:13,365 nomh v11: 88 lists in 3s
+
+real	6m7.720s
+user	6m7.812s
+sys	0m1.245s

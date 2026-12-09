@@ -1,0 +1,3 @@
+2026-12-09 15:02:57,493 214 molecules (fold0 100, fold1 114), 1309 timsTOF spectra
+2026-12-09 15:03:23,296 V7-G retrieval on 214 lists in 7s
+2026-12-09 15:03:23,403 lists: median size 25, <25: 79; V7-G rank of true among 256: median 1, top-25 0.98
