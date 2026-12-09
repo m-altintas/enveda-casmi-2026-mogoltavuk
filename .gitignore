@@ -12,3 +12,5 @@ results/*.parquet
 results/*.npy
 results/*.pkl
 results/*.npz
+results/**/*.parquet
+results/*/gl_work*/
