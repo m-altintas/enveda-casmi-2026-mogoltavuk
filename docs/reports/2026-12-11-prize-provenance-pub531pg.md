@@ -33,8 +33,10 @@ external GNPS sets, so NIST-freeness cannot be shown).
 
 ## Open items before the final pick
 1. ~~`bgunshui/casmi26-scorer-v2-model` licence~~: closed 12-11 (public kit, train.parquet only, config shipped).
-2. `rank_train.npz` (prvsiyan): the 12-03 audit left it partial (builder public, two FP-logit caches without a bound
-   producer). Either disclose in the write-up or set `w_pv = 0`; check whether the 0.531 lineage still reads it.
+2. `rank_train.npz` (prvsiyan): **confirmed in use**. The frozen core's Engine 2 order is
+   `blend_scores(S['pv'], S['ours'], 0.88)` (prvsiyan's ranker fit on this file, plus a 1e-6 pv tie-break). The clean
+   arm pub531pgw (our ranker only, `scripts/build_wpv0_arm.py`) scored **0.463** vs 0.524 on 2026-12-11, so the prize
+   pick keeps it and discloses it in the write-up (builder public; two FP-logit caches without a bound producer).
 3. ~~GLPN source kernel licence~~: closed 12-11 (public kernels, permitted inputs only).
 
 ## Code licence
