@@ -12,7 +12,7 @@ training code and permitted data are public).
 |---|---|---|---|---|
 | `maltintas/casmi-mogoltavuk-analog-ranker` | our analog lambdarank (`analog_ranker_mt.txt`), replaces v66ag `analog_ranker3.txt` | ours (`build_analog_rows.py`, `train_analog_ranker.py`), train.parquet identity split | ours | clean |
 | `maltintas/casmi-mogoltavuk-e2rows-all` | our Engine 2 similarity rows, replace megayak's | ours, train.parquet | ours | clean |
-| `maltintas/casmi-mogoltavuk-glpn` | GLPN fold0/fold1 + `glpn_runner.py` | hukumjailer `train_glacier_posneg.py` (shipped in the dataset): train.parquet, identity folds, NP knowledge table; starts from the ms-pred GLACIER weights below | kernel output (Kaggle notebook default Apache 2.0; to be confirmed on the source kernel) | clean, licence to confirm |
+| `maltintas/casmi-mogoltavuk-glpn` | GLPN fold0/fold1 + `glpn_runner.py` | public kernels `hukumjailer/casmi26-glacier-posneg-fold0`/`-fold1` (script shipped in the dataset). Inputs: competition data, `dmitriigluzdov/casmi26-identity-disjoint-validation-folds`, `-natural-product-knowledge-table`, `ahmedberatozer/casmi26-glacier`/`-iceberg`, RDKit wheel; starts from the ms-pred GLACIER weights below | public kernel output (Apache 2.0, Kaggle default for public notebooks) | clean |
 | `ahmedberatozer/casmi26-glacier`, `-iceberg` | ms-pred GLACIER / ICEBERG 2.1 inference packages | official ms-pred weights trained on MassSpecGym (no NIST) | MIT | clean (allowed by host ruling, pub514 audit) |
 | `jnliang/casmi26-scorer-v7-crossphys`, `-v7-xinst`, `-v9-fwdfrag`, `-v10-fwdfrag`, `-v11-isomercross` | the four e160 neural scorers (+ V7 XINST) | public (`jnliang/casmi26-scorers-training-code`), train.parquet only, held-out TimNP-CV-500 list published | CC0 | clean |
 | `sanpier/casmi-spectrum-model-v1` | contrastive spectrum-fingerprint transformer | training kit public, competition train only | Apache 2.0 code | clean |
@@ -21,7 +21,7 @@ training code and permitted data are public).
 | `taeyangg4/casmi26-fr3to25-clean` | FRNet weights | competition train; negatives from public databases | CC BY-NC-SA | allowed (non-commercial data accepted, host 750330) |
 | `ishankarnick/casmi26-vt0`, `-vtlp`, `-vtpid` | virtual NP tier (47.7M derivatives of the v2 pool), its learned prior and pid | `ishankarnick/casmi26-vt-training-code`; built from the pool only, no NIST | CC BY-NC-SA | clean |
 | `ishankarnick/casmi-scorer-x1full` | spectrum-structure scorer | bgunshui's public training notebook (same architecture and code) | CC BY-NC-SA | clean |
-| `bgunshui/casmi26-scorer-v2-model` | scorer weights | public training notebook `bgunshui/casmi26-scorer-train-public` | not stated | **open**: licence unknown |
+| `bgunshui/casmi26-scorer-v2-model` | scorer weights | trained with the public kit `sanpier/casmi-spectrum-model-v1` on train.parquet only (`config_used.json`: `external_paths: []`, seed and schedule shipped) | not stated (pretrained-model carve-out) | clean: reproducible from the public kit and the shipped config |
 | `dmitriigluzdov/casmi26-attributed-v4g-reproduction-assets` | frozen 0.465 core assets | see the pub514 and pub517 audits | various | as audited; `rank_train.npz` (prvsiyan) was **partial** on 12-03 |
 | `dmitriigluzdov/casmi26-pubchem-popularity-prior`, `-natural-product-knowledge-table`, `-natural-product-panel-benchmark` | PubChem / LOTUS / COCONUT / NPAtlas tables | public sources | source licences (NC allowed) | clean |
 | `taeyangg4/casmi26-extlib-gnps-full`, `samartalwar/casmi-2026-spectral-library-massbankharmonized` | external spectral libraries | public | per-record | clean: NIST rows filtered at load |
@@ -32,10 +32,10 @@ Not in pub531pg by design: `sanpier/catalogue-experiment-saner` (removed), v66ag
 external GNPS sets, so NIST-freeness cannot be shown).
 
 ## Open items before the final pick
-1. `bgunshui/casmi26-scorer-v2-model`: confirm the licence or measure the kernel without it.
+1. ~~`bgunshui/casmi26-scorer-v2-model` licence~~: closed 12-11 (public kit, train.parquet only, config shipped).
 2. `rank_train.npz` (prvsiyan): the 12-03 audit left it partial (builder public, two FP-logit caches without a bound
    producer). Either disclose in the write-up or set `w_pv = 0`; check whether the 0.531 lineage still reads it.
-3. GLPN source kernel licence: confirm on hukumjailer's training kernel page.
+3. ~~GLPN source kernel licence~~: closed 12-11 (public kernels, permitted inputs only).
 
 ## Code licence
 All notebook code from public kernels is used under their stated licences. Our own code (`src/casmi`, `scripts/`,
