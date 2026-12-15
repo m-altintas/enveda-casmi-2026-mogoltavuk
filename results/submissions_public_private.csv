@@ -1,0 +1,50 @@
+date,ref,name,line,public,private,description
+2026-11-20,58636541,v4 analog-support features (any-mass library ana,own pipeline,0.298,0.26,"v4 analog-support features (any-mass library analogs), dual ranker, gate 0.9"
+2026-11-20,58638877,"v4 with library gate off (tau 2.0), ranker alone",own pipeline,0.302,0.259,"probe: v4 with library gate off (tau 2.0), ranker alone"
+2026-11-21,58654767,"gate off + fragment rerank (top50, w0.3)",own pipeline,0.317,0.276,"gate off + fragment rerank (top50, w0.3)"
+2026-11-21,58663003,doc-free analog ranker (no lsid/lpmid/pop) + fra,own pipeline,0.295,0.275,probe: doc-free analog ranker (no lsid/lpmid/pop) + fragment rerank
+2026-11-21,58663005,"documentation-only ranking (pop), no spectrum ev",own pipeline,0.11,0.13,"probe: documentation-only ranking (pop), no spectrum evidence"
+2026-11-21,58663704,"PubChem cap 20000 (was 5000), current ranker + f",own pipeline,0.317,0.28,"probe: PubChem cap 20000 (was 5000), current ranker + fragment rerank"
+2026-11-21,58690859,"pool-first layout, PubChem-only at slots 2,4,6,8",own pipeline,0.284,0.267,"probe: pool-first layout, PubChem-only at slots 2,4,6,8,10"
+2026-11-22,58692259,fpdual_v2_e4 spectrum model + its ranker,own pipeline,0.305,0.285,probe: fpdual_v2_e4 spectrum model + its ranker
+2026-11-22,58747026,fragment rerank weight 0.6,own pipeline,0.323,0.283,probe: fragment rerank weight 0.6
+2026-11-22,58747028,fragment rerank weight 1.0,own pipeline,0.308,0.281,probe: fragment rerank weight 1.0
+2026-11-23,58793085,fpdual_iso_e4 (same-formula negatives) + isoana ,own pipeline,0.323,0.307,"probe: fpdual_iso_e4 (same-formula negatives) + isoana ranker, frag w 0.6; calibrated CV 0.323"
+2026-11-24,58807295,"v9: fpdual_mfp_e4 + 5-seed ranker bag, frag w 0.",own pipeline,0.331,0.29,"probe v9: fpdual_mfp_e4 + 5-seed ranker bag, frag w 0.6; calibrated CV 0.330"
+2026-11-24,58813093,"v10: fpdual_mfpfo_e4 + 5-seed ranker bag with 2,",own pipeline,0.316,0.305,"probe v10: fpdual_mfpfo_e4 + 5-seed ranker bag with 2,000 simulated-novelty molecules; calibrated CV 0.337"
+2026-11-24,58829285,v11,own pipeline,0.332,0.301,v11: full mfp_e4 + ranker_mfpfosim3 5-seed bag (CV 0.338)
+2026-11-25,58884786,v12 mfp+FPNet ranker (CV 0.352),own pipeline,0.354,0.325,v12 mfp+FPNet ranker (CV 0.352)
+2026-11-25,58901059,v13 entropy library + analog features (CV 0.363),own pipeline,0.373,0.339,v13 entropy library + analog features (CV 0.363)
+2026-11-26,58919239,v14 engine2 RRF fusion (CV 0.401),own pipeline,0.376,0.337,v14 engine2 RRF fusion (CV 0.401)
+2026-11-27,58974069,v14 + generated class-3 candidate at slot 3 (E11,own pipeline,0.373,0.333,v16 probe: v14 + generated class-3 candidate at slot 3 (E11)
+2026-11-27,58975190,Engine 2 order only (E11 calibration test; refit,own pipeline,0.336,0.297,"v15 probe: Engine 2 order only (E11 calibration test; refit predicts 0.297, old 0.354)"
+2026-11-27,59005865,v17,own pipeline,0.39,0.339,v17: v14 with FPNet s7/s8 retrained on all structures
+2026-11-29,59093329,v18,own pipeline,0.389,0.347,"v18: v17 + DreaMS analog features (dana_*), ranker_mfpabo2sim3entdana bag"
+2026-12-01,59205967,pub514,public stack,0.514,0.365,"pub514: public 0.514 stack verbatim (adityaraj0612 exp355 via kozykappa), baseline for overlays"
+2026-12-01,59206509,pub514ps,public stack,0.514,0.364,pub514ps: pub514 + parent-spectrum evidence VT cell from ishankarnick 0.512 (PS w1.0 minm4)
+2026-12-01,59207726,pub514e2,public stack,0.496,0.36,pub514e2: pub514 with our Engine 2 sim rows (prize variant step 1)
+2026-12-01,59217834,pub514ov v2,public stack,0.51,0.368,"pub514ov v2: pub514 + our overlay (mfp emb + FPNet s7/s8 within-formula reorder, w 0.5), code as one .pak"
+2026-12-02,59227541,pub514e2b,public stack,0.497,0.363,"pub514e2b: pub514 with our Engine 2 sim rows, four-block layout (no mass), prize variant"
+2026-12-02,59227697,pub514e2pv0,public stack,0.465,0.365,pub514e2pv0: e2b with Engine 2 blend w_pv 0 (our ranker only)
+2026-12-02,59233500,pub515,public stack,0.497,0.362,"pub515: private copy of dennis6886 parent-spectrum-reranking (pub514 + NLC + NPX + ICE/GL + shortlist rerankers), base docker image"
+2026-12-02,59265139,pub517,public stack,0.517,0.365,pub517: dennis6886 v11 (v66ag repro + tail restore) private copy
+2026-12-03,59278333,pub517p,public stack,0.509,0.364,"pub517p: pub517 + our Engine 2 rows (np+holdout+sim+lib6, 1.01M) in place of megayak's; prize variant"
+2026-12-03,59287466,pub517p2,public stack,0.503,0.364,pub517p2: pub517p + analog channel off (analog_ranker3 lacks public training code) + catalogue-experiment dropped; prize variant
+2026-12-03,59312807,pub517nq20,public stack,0.467,0.315,"pub517nq20: pub517 + novelty gate probe, blank the 80 highest p_absent lists (p_absent >= 0.042)"
+2026-12-03,59316313,pub517pl7,public stack,0.508,0.362,"pub517pl7: pub517p with lib7 Engine 2 rows (np + 6 libraries, 368k rows) in place of our 1.01M rows; prize variant"
+2026-12-03,59321899,pub517p3,public stack,0.509,0.364,"pub517p3: pub517p with our fold-safe analog ranker (public v66ag code, fold-0 queries) instead of analog_ranker3, shift -1.0; catalogue dropped; prize variant"
+2026-12-04,59343088,pub521,public stack,0.521,0.363,pub521: kozykappa as355 (0.521) verbatim via alexchilton 78-arms; formula-consensus overlay + guarded ICE/GL AS355
+2026-12-04,59346157,pub517p4,public stack,0.509,0.365,pub517p4: p3 (own E2 rows + own analog ranker) - vt_tail_restore + formula-consensus overlay + guarded ICE/GL AS355; prize variant
+2026-12-04,59353236,pub521s,public stack,0.508,0.356,"pub521s: pub521 + D3 learned leader-group ranker (kernel ICE/GL ex_mean features, lib6+np trained)"
+2026-12-04,59353237,pub517p5,public stack,0.497,0.362,pub517p5: p4 + D3 learned leader-group ranker; prize variant
+2026-12-10,59649998,pub531,public stack,0.531,0.364,pub531: sanpier 0.531 neural rank-1 swap verbatim (e160 6-scorer fusion + STRAT + N12 + C2 arm a)
+2026-12-10,59650001,pub531p,public stack,0.524,0.365,"pub531p: pub531 with own fold-safe analog ranker (shift -1.0) and own Engine 2 rows, catalogue dropped; prize variant"
+2026-12-11,59699570,pub532,public stack,0.532,0.37,"pub532: cosmorin 0.532 Iter17 R2-25 KEEP1 twelve-scorer fusion on the 0.531 stack, verbatim"
+2026-12-11,59701890,pub532g,public stack,0.532,0.37,"pub532g: pub532 + GLPN (GLACIER-PosNeg fold0+1, all adducts) 0.25 in the e160 fusion of ICE-blind lists"
+2026-12-11,59701892,pub531pg,public stack,0.524,0.365,pub531pg: pub531p + GLPN on ICE-blind lists; prize variant
+2026-12-11,59704133,pub532x,public stack,0.532,0.37,"pub532x: pub532g + C2X (rank-1 swap past cap 15, up to 10 more ICE-blind lists, >=6/8 neon17 models agree)"
+2026-12-11,59705944,pub531pgw,public stack,0.463,0.367,pub531pgw: pub531pg with Engine 2 on our ranker only (prvsiyan rank_train.npz blend removed); prize variant
+2026-12-13,59800752,pub532gpa,public stack,0.532,0.37,"pub532gpa: pub532g + C2P PubMed-backed rank-1 swap, ICE-blind lists, D2 M1 K10 cap 20"
+2026-12-13,59800755,pub532gpb,public stack,0.523,0.371,"pub532gpb: pub532g + C2P PubMed-backed rank-1 swap, all lists below lib 0.80, D2 M1 K10 cap 30"
+2026-12-13,59804454,pub532xp,public stack,0.523,0.371,"pub532xp: pub532x (GLPN + C2X) + C2P PubMed-backed rank-1 swap, all lists below lib 0.80, D2 M1 K10 cap 30"
+2026-12-13,59824238,pub532gpc,public stack,0.519,0.37,"pub532gpc: pub532g + C2P aggressive, all lists below lib 0.80, D1.5 M1.5 K25 cap 40"
