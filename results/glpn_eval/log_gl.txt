@@ -1,0 +1,6 @@
+2026-12-09 15:17:26,299 gl full: 199 items, 199 scored lists in 139s
+2026-12-09 15:17:57,644 gl nomh: 17 items, 17 scored lists in 31s
+
+real	2m51.336s
+user	4m21.533s
+sys	0m5.831s
