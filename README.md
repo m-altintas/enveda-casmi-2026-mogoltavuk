@@ -78,3 +78,8 @@ kaggle competitions download enveda-CASMI26-molecule-id-mass-spectra -p data/raw
 ```
 
 Data, model weights and copies of public notebooks are not in the repository.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Ported code keeps its own licence: `src/casmi/engine2/` is Apache-2.0
+(see its NOTICE).
