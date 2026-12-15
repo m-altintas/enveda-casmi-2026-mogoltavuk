@@ -2,7 +2,7 @@
 
 Sources: `ref/nb_1209/*` (54 kernels pulled 2026-12-09 with metadata, chosen from 322 kernels run since 12-04 by
 score order, vote order and title). Code cells were decoded (b85+lzma and b64+zlib packs; decoder
-`/tmp/claude-1000/s/045396632933/scratchpad/decode_nb.py`) and diffed cell by cell against the nearest notebook we
+a throwaway script, not kept) and diffed cell by cell against the nearest notebook we
 already had (`ref/nb_1204`, `ref/notebooks`) or against each other. Kaggle downloads carry no outputs, so scores come
 from markdown text or titles. Confidence: **M** = a submission is quoted (ref id or a version table with scores),
 **A** = the author's claim, no ref, **T** = title only.
